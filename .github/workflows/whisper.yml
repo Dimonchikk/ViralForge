@@ -42,7 +42,7 @@ jobs:
           # GGML_NATIVE=OFF — щоб працювало на будь-якому процесорі з AVX2, а не лише на процесорі збирача;
           # GGML_OPENMP=OFF — без vcomp140.dll, якої може не бути на комп’ютері користувача
           cmake -S whisper_src -B b_cpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF `
             -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF
           if ($LASTEXITCODE -ne 0) { throw "configure failed" }
           cmake --build b_cpu --target whisper-cli -j
@@ -66,9 +66,14 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          Write-Host "VULKAN_SDK=$env:VULKAN_SDK"; Get-ChildItem "$env:VULKAN_SDK\Bin" -Filter glslc* | ForEach-Object { Write-Host $_.FullName }
+          Write-Host "VULKAN_SDK=$env:VULKAN_SDK"
+          # новий ggml-vulkan шукає SPIRV-Headers через CMake — ставимо їх окремо (лише заголовки)
+          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git spirv_src
+          cmake -S spirv_src -B spirv_b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/spirv_inst" -DSPIRV_HEADERS_ENABLE_TESTS=OFF
+          cmake --install spirv_b
+          $prefix = "$PWD/spirv_inst;$env:VULKAN_SDK"
           cmake -S whisper_src -B b_vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF -DGGML_VULKAN=ON -DVulkan_GLSLC_EXECUTABLE="$env:VULKAN_SDK\Bin\glslc.exe" `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF -DGGML_VULKAN=ON -DVulkan_GLSLC_EXECUTABLE="$env:VULKAN_SDK\Bin\glslc.exe" -DCMAKE_PREFIX_PATH="$prefix" `
             -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF
           if ($LASTEXITCODE -ne 0) { throw "configure failed" }
           cmake --build b_vk --target whisper-cli -j

@@ -122,6 +122,13 @@ namespace ViralForge
         public string Aspect { get; set; }           // "9:16", "1:1", "4:5", "16:9"
         public string SubPosition { get; set; }      // "Низ", "Центр", "Верх"
         public int SubSize { get; set; }             // розмір субтитрів у % (100 — як у стилі)
+        // з ViralCut2
+        public string SecondVideo { get; set; }      // друге відео для «Split 50/50» і «Картинка в картинці» (гра, B-roll)
+        public string MusicPath { get; set; }        // фонова музика: файл або "builtin:<назва файлу>"
+        public int MusicVolume { get; set; }         // гучність музики, %
+        public bool MusicDuck { get; set; }          // приглушати музику, коли говорять
+        public double Speed { get; set; }            // 0.8–1.5×
+        public int LogoScale { get; set; }           // ширина логотипа, % від ширини кадру
 
         public Recipe()
         {
@@ -129,7 +136,21 @@ namespace ViralForge
             EnhanceAudio = true; ColorBoost = false; AutoZoom = false; Fades = true; LogoPos = "Праворуч угорі";
             CutPauses = true; SkipAds = true; TrackFace = true;
             Aspect = "9:16"; SubPosition = "Низ"; SubSize = 100;
+            MusicVolume = 15; MusicDuck = true; Speed = 1.0; LogoScale = 20;
         }
+
+        /// <summary>Усі формати кадру (з ViralCut2): назва для списку, значення.</summary>
+        public static readonly string[][] Aspects =
+        {
+            new[] { "9:16 — Shorts, Reels, TikTok", "9:16" },
+            new[] { "4:5 — Instagram", "4:5" },
+            new[] { "1:1 — квадрат", "1:1" },
+            new[] { "3:4 — портрет", "3:4" },
+            new[] { "2:3 — Pinterest", "2:3" },
+            new[] { "4:3 — класичний", "4:3" },
+            new[] { "16:9 — звичайне відео", "16:9" },
+            new[] { "21:9 — кіно", "21:9" },
+        };
 
         public static System.Drawing.Size OutSize(string aspect)
         {
@@ -138,6 +159,10 @@ namespace ViralForge
                 case "1:1": return new System.Drawing.Size(1080, 1080);
                 case "4:5": return new System.Drawing.Size(1080, 1350);
                 case "16:9": return new System.Drawing.Size(1920, 1080);
+                case "4:3": return new System.Drawing.Size(1440, 1080);
+                case "21:9": return new System.Drawing.Size(2560, 1080);
+                case "3:4": return new System.Drawing.Size(1080, 1440);
+                case "2:3": return new System.Drawing.Size(1080, 1620);
                 default: return new System.Drawing.Size(1080, 1920);
             }
         }

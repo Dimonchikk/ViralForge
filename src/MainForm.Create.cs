@@ -22,13 +22,22 @@ namespace ViralForge
         Dropdown langDd, layoutDd, clipsDd, lenDd, translateDd, logoPosDd, channelCombo, aspectDd, subPosDd, subSizeDd, liveDd;
         Control liveRow;
         static readonly int[] ClipCounts = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200 };
-        static readonly string[][] Aspects =
+        static string[][] Aspects { get { return Recipe.Aspects; } }
+        static readonly string[][] Layouts =
         {
-            new[] { "9:16 — Shorts, Reels, TikTok", "9:16" },
-            new[] { "4:5 — Instagram", "4:5" },
-            new[] { "1:1 — квадрат", "1:1" },
-            new[] { "16:9 — звичайне відео", "16:9" },
+            new[] { "Кадр за обличчям", "crop" },
+            new[] { "Ціле відео на розмитому фоні", "fit" },
+            new[] { "Стрім: камера зверху, гра знизу", "stream" },
+            new[] { "Split 50/50: друге відео знизу", "dual" },
+            new[] { "Картинка в картинці", "pip" },
         };
+        static readonly string[][] Speeds = { new[] { "0.8×", "0.8" }, new[] { "0.9×", "0.9" }, new[] { "1× — як є", "1" }, new[] { "1.1×", "1.1" }, new[] { "1.25×", "1.25" }, new[] { "1.5×", "1.5" } };
+        static readonly int[] MusicVolumes = { 8, 12, 15, 20, 30, 45 };
+        static readonly int[] LogoScales = { 12, 16, 20, 28, 36, 50 };
+        Dropdown speedDd, musicDd, musicVolDd, logoScaleDd;
+        Toggle duckToggle;
+        Label secondInfo;
+        Control secondRow, musicOpts;
         static readonly string[] SubPositions = { "Низ", "Центр", "Верх" };
         static readonly string[][] SubSizes = { new[] { "Малий", "80" }, new[] { "Звичайний", "100" }, new[] { "Великий", "120" }, new[] { "Дуже великий", "140" } };
         static readonly string[][] LiveLimits = { new[] { "До кінця ефіру", "0" }, new[] { "30 хвилин", "30" }, new[] { "1 година", "60" }, new[] { "2 години", "120" }, new[] { "4 години", "240" } };
@@ -130,8 +139,15 @@ namespace ViralForge
             times.Controls.Add(rangeInfo, 1, 0);
             times.Controls.Add(new Field(rangeToBox, 0, null) { Dock = DockStyle.Fill }, 2, 0);
 
-            layoutDd = Dd("Макет", "Кадр за обличчям", "Ціле відео на розмитому фоні", "Стрім: камера зверху, гра знизу");
-            layoutDd.SelectedIndexChanged += (s, e) => { if (!loadingCreate) { recipe.Layout = layoutDd.SelectedIndex == 1 ? "fit" : layoutDd.SelectedIndex == 2 ? "stream" : "crop"; UpdateSummary(); } };
+            layoutDd = Dd("Макет", Layouts.Select(l => (object)l[0]).ToArray());
+            layoutDd.SelectedIndexChanged += (s, e) =>
+            {
+                if (loadingCreate) return;
+                recipe.Layout = Layouts[Math.Max(0, layoutDd.SelectedIndex)][1];
+                ShowSecond();
+                if ((recipe.Layout == "dual" || recipe.Layout == "pip") && string.IsNullOrEmpty(recipe.SecondVideo)) PickSecond();
+                UpdateSummary();
+            };
             srtBtnLabel();
             var srtBtn = Btn("Завантажити SRT", (s, e) => PickSrt(), ButtonKind.Plain, Glyphs.Upload);
             var rangeHead = Header("Відрізок відео", Btn("Усе відео", (s, e) => { rangeBar.Start = 0; rangeBar.End = 0; rangeBar.Invalidate(); ShowRangeText(); UpdateSummary(); }, ButtonKind.Plain));
@@ -211,6 +227,42 @@ namespace ViralForge
             fadeToggle = T(null); fadeToggle.CheckedChanged += (s, e) => { recipe.Fades = fadeToggle.Checked; UpdateSummary(); };
 
             logoInfo = new Label { AutoSize = true, ForeColor = Theme.Secondary, Margin = new Padding(6, 3, 3, 3) };
+            logoScaleDd = Dd("Розмір", LogoScales.Select(v => (object)(v + "%")).ToArray());
+            logoScaleDd.SelectedIndexChanged += (s, e) => { if (!loadingCreate) recipe.LogoScale = LogoScales[Math.Max(0, logoScaleDd.SelectedIndex)]; };
+            secondInfo = new Label { AutoSize = true, ForeColor = Theme.Secondary, Margin = new Padding(6, 3, 3, 3) };
+            speedDd = Dd("Швидкість", Speeds.Select(v => (object)v[0]).ToArray());
+            speedDd.SelectedIndexChanged += (s, e) => { if (!loadingCreate) { recipe.Speed = double.Parse(Speeds[Math.Max(0, speedDd.SelectedIndex)][1], System.Globalization.CultureInfo.InvariantCulture); UpdateSummary(); } };
+            var musicItems = new List<object> { "Без музики" };
+            musicItems.AddRange(Music.Builtin.Select(t => (object)(t.Title + " · " + t.Note)));
+            musicItems.Add("Свій файл…");
+            musicDd = Dd(null, musicItems.ToArray());
+            musicDd.SelectedIndexChanged += (s, e) =>
+            {
+                if (loadingCreate) return;
+                int i = musicDd.SelectedIndex;
+                if (i <= 0) recipe.MusicPath = null;
+                else if (i <= Music.Builtin.Length) recipe.MusicPath = Music.Key(Music.Builtin[i - 1]);
+                else
+                {
+                    using (var d = new OpenFileDialog { Title = "Фонова музика", Filter = "Аудіо|*.mp3;*.m4a;*.aac;*.wav;*.ogg;*.flac" })
+                    {
+                        if (d.ShowDialog(this) == DialogResult.OK) recipe.MusicPath = d.FileName;
+                        else { loadingCreate = true; ShowMusic(); loadingCreate = false; return; }
+                    }
+                }
+                ShowMusic();
+                UpdateSummary();
+                // вбудований трек завантажуємо заздалегідь, щоб рендер не чекав
+                if (Music.FindBuiltin(recipe.MusicPath) != null)
+                {
+                    var key = recipe.MusicPath;
+                    System.Threading.Tasks.Task.Run(async () => { try { await Music.ResolveAsync(key, System.Threading.CancellationToken.None); } catch { } });
+                }
+            };
+            musicVolDd = Dd("Гучність", MusicVolumes.Select(v => (object)(v + "%")).ToArray());
+            musicVolDd.SelectedIndexChanged += (s, e) => { if (!loadingCreate) recipe.MusicVolume = MusicVolumes[Math.Max(0, musicVolDd.SelectedIndex)]; };
+            duckToggle = T("Тихіше під голос");
+            duckToggle.CheckedChanged += (s, e) => { if (!loadingCreate) recipe.MusicDuck = duckToggle.Checked; };
             logoPosDd = Dd(null, "Праворуч угорі", "Ліворуч угорі", "Праворуч унизу", "Ліворуч унизу");
             logoPosDd.SelectedIndexChanged += (s, e) => { if (!loadingCreate) recipe.LogoPos = logoPosDd.SelectedItem as string; };
 
@@ -230,14 +282,19 @@ namespace ViralForge
                 hookGallery, 0,
                 Group("ЗВУК"), 0,
                 SettingRow(Glyphs.Refresh, "Чистий звук", "Прибирає гул і шум, вирівнює гучність до стандарту шортсів (−14 LUFS)", audioToggle), 0,
+                SettingRow(Glyphs.Play, "Фонова музика", "5 вбудованих треків або свій файл. Музика сама тихшає, коли говорять", musicDd), 0,
+                (musicOpts = SettingRow(Glyphs.Settings, "Музика: гучність", "Наскільки музика чутна під голосом", musicVolDd, duckToggle)), 0,
+                SettingRow(Glyphs.Clock, "Швидкість", "Прискорення 1.1–1.5× додає темпу, 0.8–0.9× — для швидкої мови. Субтитри підлаштовуються", speedDd), 0,
                 Group("КАРТИНКА"), 0,
+                (secondRow = SettingRow(Glyphs.Video, "Друге відео", "Для Split 50/50 і «картинки в картинці»: геймплей, «залипалка», B-roll. Повторюється по колу",
+                    secondInfo, Btn("Вибрати…", (s, e) => PickSecond(), ButtonKind.Secondary))), 0,
                 SettingRow(Glyphs.People, "Кадр за мовцем", "Камера плавно їде за обличчям, а не стоїть на місці (детектор облич Windows)", trackToggle), 0,
                 SettingRow(Glyphs.Add, "Автонаближення", "Кожне друге речення трохи ближче — динаміка, як при ручному монтажі", zoomToggle), 0,
                 SettingRow(Glyphs.Sparkle, "Яскраві кольори", "Трохи більше контрасту, насиченості й різкості", colorToggle), 0,
                 SettingRow(Glyphs.Play, "Плавний початок і кінець", "Коротке з’явлення й згасання картинки та звуку", fadeToggle), 0,
                 Group("БРЕНД"), 0,
                 SettingRow(Glyphs.Settings, "Логотип", "PNG з прозорістю — з’явиться в кутку кожного кліпу",
-                    logoInfo, logoPosDd, Btn("Вибрати…", (s, e) => PickLogo(), ButtonKind.Secondary), Btn("", (s, e) => { recipe.LogoPath = null; ShowLogo(); }, ButtonKind.Plain, Glyphs.Delete)), 0,
+                    logoInfo, logoPosDd, logoScaleDd, Btn("Вибрати…", (s, e) => PickLogo(), ButtonKind.Secondary), Btn("", (s, e) => { recipe.LogoPath = null; ShowLogo(); }, ButtonKind.Plain, Glyphs.Delete)), 0,
                 Group("ПУБЛІКАЦІЯ"), 0,
                 SettingRow(Glyphs.Upload, "Канал YouTube", "Куди викладати кліпи. Час — найкращий для каналу", channelCombo), 0,
                 SettingRow(Glyphs.Clock, "Публікувати одразу", "Без перегляду: кліпи з найвищою оцінкою підуть у розклад автоматично", autoPublishCheck), 0));
@@ -332,6 +389,34 @@ namespace ViralForge
         {
             logoInfo.Text = string.IsNullOrEmpty(recipe.LogoPath) ? "не вибрано" : Path.GetFileName(recipe.LogoPath);
             logoPosDd.Visible = !string.IsNullOrEmpty(recipe.LogoPath);
+            logoScaleDd.Visible = logoPosDd.Visible;
+        }
+
+        void ShowSecond()
+        {
+            bool need = recipe.Layout == "dual" || recipe.Layout == "pip";
+            secondRow.Visible = need;
+            secondInfo.Text = string.IsNullOrEmpty(recipe.SecondVideo) ? "не вибрано" : Path.GetFileName(recipe.SecondVideo);
+        }
+
+        void PickSecond()
+        {
+            using (var d = new OpenFileDialog { Title = "Друге відео (геймплей, B-roll)", Filter = "Відео|*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v" })
+                if (d.ShowDialog(this) == DialogResult.OK) { recipe.SecondVideo = d.FileName; }
+            ShowSecond();
+            UpdateSummary();
+        }
+
+        void ShowMusic()
+        {
+            int i = 0;
+            if (!string.IsNullOrEmpty(recipe.MusicPath))
+            {
+                var b = Music.FindBuiltin(recipe.MusicPath);
+                i = b != null ? Array.IndexOf(Music.Builtin, b) + 1 : Music.Builtin.Length + 1;
+            }
+            musicDd.SelectedIndex = i;
+            musicOpts.Visible = i > 0;
         }
 
         void PickLogo()
@@ -389,7 +474,13 @@ namespace ViralForge
             adsToggle.Checked = recipe.SkipAds;
             trackToggle.Checked = recipe.TrackFace;
             fontDd.SelectedItem = Fonts.Find(recipe.FontName) != null ? recipe.FontName : Fonts.FromStyle;
-            layoutDd.SelectedIndex = recipe.Layout == "fit" ? 1 : recipe.Layout == "stream" ? 2 : 0;
+            layoutDd.SelectedIndex = Math.Max(0, Array.FindIndex(Layouts, l => l[1] == (recipe.Layout ?? "crop")));
+            speedDd.SelectedIndex = Math.Max(0, Array.FindIndex(Speeds, v => Math.Abs(double.Parse(v[1], System.Globalization.CultureInfo.InvariantCulture) - (recipe.Speed > 0 ? recipe.Speed : 1)) < 0.01));
+            musicVolDd.SelectedIndex = Math.Max(0, Array.IndexOf(MusicVolumes, MusicVolumes.OrderBy(v => Math.Abs(v - recipe.MusicVolume)).First()));
+            logoScaleDd.SelectedIndex = Math.Max(0, Array.IndexOf(LogoScales, LogoScales.OrderBy(v => Math.Abs(v - recipe.LogoScale)).First()));
+            duckToggle.Checked = recipe.MusicDuck;
+            ShowMusic();
+            ShowSecond();
             logoPosDd.SelectedItem = recipe.LogoPos ?? "Праворуч угорі";
             ShowLogo();
             autoPublishCheck.Checked = !settings.RequirePreview;
@@ -521,6 +612,10 @@ namespace ViralForge
             if (recipe.Fades) fx.Add("переходи");
             if (recipe.Layout == "fit") fx.Add("розмитий фон");
             if (recipe.Layout == "stream") fx.Add("камера стримера зверху");
+            if (recipe.Layout == "dual") fx.Add(string.IsNullOrEmpty(recipe.SecondVideo) ? "Split 50/50 (оберіть друге відео!)" : "Split 50/50");
+            if (recipe.Layout == "pip") fx.Add(string.IsNullOrEmpty(recipe.SecondVideo) ? "картинка в картинці (оберіть відео!)" : "картинка в картинці");
+            if (Math.Abs((recipe.Speed > 0 ? recipe.Speed : 1) - 1) > 0.01) fx.Add(recipe.Speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "×");
+            if (!string.IsNullOrEmpty(recipe.MusicPath)) fx.Add("музика: " + Music.Label(recipe.MusicPath));
             if (recipe.SubPosition != null && recipe.SubPosition != "Низ") fx.Add("субтитри: " + recipe.SubPosition.ToLowerInvariant());
             if (!string.IsNullOrEmpty(recipe.LogoPath)) fx.Add("логотип");
             add("Обробка", fx.Count == 0 ? "—" : string.Join(", ", fx), Theme.Text);

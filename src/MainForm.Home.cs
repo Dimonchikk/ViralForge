@@ -59,7 +59,7 @@ namespace ViralForge
 
             var under = new Label
             {
-                Text = "Працює без ключів ШІ: моменти знаходяться за графіком «найчастіше переглядають», сплесками гучності та щільністю мови.",
+                Text = "Працює без ключів ШІ: моменти знаходяться за графіком «найчастіше переглядають», сміхом, оплесками, гучністю й мовою. YouTube, Twitch, TikTok, Instagram, VK, X або свій файл.",
                 AutoSize = true, ForeColor = Theme.Tertiary, Font = Theme.F(9F), Margin = new Padding(6, 8, 3, 0)
             };
 
@@ -91,12 +91,26 @@ namespace ViralForge
             chip("Плавні переходи", Glyphs.Play, r => r.Fades, (r, v) => r.Fades = v);
             homeChips = chips;
 
-            var heroHost = new TableLayoutPanel { ColumnCount = 3, RowCount = 2, AutoSize = true, Margin = new Padding(0, 6, 0, 26) };
+            chip("Музика", Glyphs.Play, r => !string.IsNullOrEmpty(r.MusicPath), (r, v) => r.MusicPath = v ? Music.Key(Music.Builtin[0]) : null);
+
+            // навантаження комп’ютера (з ViralCut2) — оновлюється раз на 2 секунди
+            sysLabel = new Label { AutoSize = true, ForeColor = Theme.Tertiary, Font = Theme.F(8.75F), Anchor = AnchorStyles.None, Margin = new Padding(0, 12, 0, 0) };
+            var sysTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            sysTimer.Tick += (s, e) =>
+            {
+                if (currentPage != PHome || !Visible || WindowState == FormWindowState.Minimized) return;
+                var t = SystemStats.Format(SystemStats.Read(settings.OutputFolder));
+                if (sysLabel.Text != t) sysLabel.Text = t;
+            };
+            sysTimer.Start();
+
+            var heroHost = new TableLayoutPanel { ColumnCount = 3, RowCount = 3, AutoSize = true, Margin = new Padding(0, 6, 0, 26) };
             heroHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             heroHost.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 820 * Theme.Dpi));
             heroHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             heroHost.Controls.Add(hero, 1, 0);
             heroHost.Controls.Add(chips, 1, 1);
+            heroHost.Controls.Add(sysLabel, 1, 2);
             heroHost.Resize += (s, e) =>
             {
                 float w = Math.Max(400, Math.Min(820 * Theme.Dpi, heroHost.Width - 20));
@@ -130,6 +144,7 @@ namespace ViralForge
         }
 
         FlowLayoutPanel homeChips;
+        Label sysLabel;
 
         static Label Section2(string text)
         {

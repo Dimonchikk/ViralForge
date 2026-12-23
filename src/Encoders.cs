@@ -92,6 +92,40 @@ namespace ViralForge
             }
         }
 
+        /// <summary>
+        /// Тест швидкості (з ViralCut2): 4 секунди вертикального 1080×1920 кожним робочим кодувальником.
+        /// Повертає назву → кадрів за секунду (0 — не працює на цьому комп’ютері).
+        /// </summary>
+        public static async Task<List<Tuple<string, double>>> BenchAsync(Action<string> status, CancellationToken ct)
+        {
+            var res = new List<Tuple<string, double>>();
+            var tmp = Path.Combine(Path.GetTempPath(), "viralforge_bench.mp4");
+            var all = new List<string> { "libx264" };
+            all.AddRange(Names.Select(n => n[0]));
+            foreach (var enc in all)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (status != null) status("Тест: " + Label(enc) + "…");
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                double fps = 0;
+                try
+                {
+                    var r = await Tools.RunAsync(Tools.FFmpeg, "-y -v error -f lavfi -i testsrc2=s=1080x1920:r=30 -t 4 " + Args(enc) + " " + Tools.Q(tmp), null, null, ct);
+                    sw.Stop();
+                    if (r.ExitCode == 0 && File.Exists(tmp) && new FileInfo(tmp).Length > 0) fps = 120 / Math.Max(0.05, sw.Elapsed.TotalSeconds);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+                try { File.Delete(tmp); } catch { }
+                res.Add(Tuple.Create(enc, fps));
+            }
+            // найшвидша робоча відеокарта стає основною
+            var bestGpu = res.Where(x => x.Item1 != "libx264" && x.Item2 > 0).OrderByDescending(x => x.Item2).FirstOrDefault();
+            gpu = bestGpu != null ? bestGpu.Item1 : "";
+            try { File.WriteAllText(Path.Combine(AppSettings.LocalDir, "gpu_encoder.txt"), gpu); } catch { }
+            return res;
+        }
+
         /// <summary>Відеокарта відмовила посеред роботи — далі лише процесор (до перезапуску).</summary>
         public static void Disable() { gpu = ""; }
     }

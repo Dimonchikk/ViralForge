@@ -97,6 +97,8 @@ namespace ViralForge
             if (string.IsNullOrEmpty(s.Recipe.Aspect)) s.Recipe.Aspect = "9:16";
             if (string.IsNullOrEmpty(s.Recipe.SubPosition)) s.Recipe.SubPosition = "Низ";
             if (s.Recipe.SubSize < 50) s.Recipe.SubSize = 100;
+            if (s.Recipe.Speed < 0.8 || s.Recipe.Speed > 1.5) s.Recipe.Speed = 1.0;
+            if (s.Recipe.LogoScale < 5 || s.Recipe.LogoScale > 95) s.Recipe.LogoScale = 20;
             if (SubtitleStyles.Find(s.SubtitleStyle) == null) s.SubtitleStyle = SubtitleStyles.All[0].Name;
             return s;
         }

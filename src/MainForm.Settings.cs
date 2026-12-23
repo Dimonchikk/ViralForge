@@ -130,6 +130,8 @@ namespace ViralForge
             addWide(proc, coverCheck);
             add(proc, "Кодування", Row(encoderDd, encoderInfo));
             add(proc, "Потужність", Row(powerDd, Lbl("менше — тихіше й холодніше, але довше")));
+            benchInfo = new Label { AutoSize = true, ForeColor = Theme.Secondary, Margin = new Padding(8, 6, 3, 3), MaximumSize = new Size(560, 0) };
+            add(proc, "Тест швидкості", Row(Btn("Перевірити кодувальники", (s, e) => RunBench(), ButtonKind.Secondary, Glyphs.Play), benchInfo));
             DetectEncoderInfo();
 
             var link = new LinkLabel { Text = "Сторінка програми", AutoSize = true, LinkColor = Theme.Accent, BackColor = Theme.Bg, ActiveLinkColor = Theme.AccentPressed, LinkBehavior = LinkBehavior.HoverUnderline };
@@ -197,6 +199,30 @@ namespace ViralForge
         {
             new[] { "100% — максимум", "100" }, new[] { "75%", "75" }, new[] { "50% — тихо", "50" }, new[] { "25% — фоном", "25" },
         };
+
+        Label benchInfo;
+        bool benching;
+
+        async void RunBench()
+        {
+            if (benching) return;
+            if (running) { benchInfo.Text = "Зачекайте, поки закінчиться обробка."; return; }
+            benching = true;
+            try
+            {
+                await Tools.EnsureAsync(Log, CancellationToken.None);
+                var res = await Encoders.BenchAsync(t => benchInfo.Text = t, CancellationToken.None);
+                var cpu = res.First(r => r.Item1 == "libx264").Item2;
+                benchInfo.Text = string.Join("\n", res.Where(r => r.Item1 == "libx264" || r.Item2 > 0).Select(r =>
+                    Encoders.Label(r.Item1) + ": " + r.Item2.ToString("0") + " кадр/с" +
+                    (r.Item1 != "libx264" && cpu > 0 ? " — у " + (r.Item2 / cpu).ToString("0.0") + " раза швидше за процесор" : ""))) +
+                    (res.Any(r => r.Item1 != "libx264" && r.Item2 > 0) ? "" : "\nВідеокарта не кодує відео на цьому комп’ютері — працюватиме процесор.");
+                DetectEncoderInfo();
+                Log("Тест кодувальників: " + benchInfo.Text.Replace("\n", "; "));
+            }
+            catch (Exception ex) { benchInfo.Text = "Не вдалося: " + ex.Message; }
+            finally { benching = false; }
+        }
 
         async void DetectEncoderInfo()
         {

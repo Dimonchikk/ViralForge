@@ -132,6 +132,30 @@ namespace ViralForge
 
         public static bool StreamFits(Size o) { return o.Width < o.Height * 0.9; }
 
+        /// <summary>Місце для другого відео в режимі «картинка в картинці»: праворуч, над субтитрами.</summary>
+        static Rectangle PipRect(Size o)
+        {
+            bool tall = o.Height > o.Width;
+            int w = Even(tall ? o.Width / 3.0 : o.Width * 0.28);
+            int h = Even(tall ? w * 4 / 3.0 : w * 9 / 16.0);
+            int m = Even(o.Width * 0.04);
+            int y = tall ? Even(o.Height * 0.62 - h) : m;
+            return new Rectangle(o.Width - w - m, Math.Max(m, y), w, h);
+        }
+
+        static readonly Dictionary<string, bool> audioCache = new Dictionary<string, bool>();
+
+        /// <summary>Чи є у файлі звукова доріжка.</summary>
+        public static async Task<bool> HasAudioAsync(string video, CancellationToken ct)
+        {
+            bool has;
+            lock (audioCache) if (audioCache.TryGetValue(video, out has)) return has;
+            var r = await Tools.RunAsync(Tools.FFprobe, "-v error -select_streams a -show_entries stream=index -of csv=p=0 " + Tools.Q(video), null, null, ct);
+            has = r.ExitCode != 0 || !string.IsNullOrWhiteSpace(r.Output);
+            lock (audioCache) audioCache[video] = has;
+            return has;
+        }
+
         static string Num(double v) { return v.ToString("0.###", CultureInfo.InvariantCulture); }
 
         static readonly Regex MeanVolRx = new Regex(@"mean_volume:\s*(-?[\d\.]+) dB");
@@ -242,71 +266,149 @@ namespace ViralForge
                 catch { }
             }
 
+            // швидкість (з ViralCut2): 0.8–1.5×, субтитри стискаються разом з відео
+            double speed = recipe.Speed >= 0.8 && recipe.Speed <= 1.5 ? recipe.Speed : 1.0;
+            bool fast = Math.Abs(speed - 1) >= 0.005;
+            double finalDur = outDur / speed;
+            clip.OutDuration = finalDur;
+            var subWords = !fast ? words : words.Select(w => new Word(w.Start / speed, w.End / speed, w.Text)).ToList();
+
             var keywords = new HashSet<string>(Metadata.Keywords(clip.Text, 6));
-            var capWords = recipe.Captions ? words : new List<Word>();
+            var capWords = recipe.Captions ? subWords : new List<Word>();
             var hook = recipe.Hook ? clip.Hook : null;
-            style = style.Placed(recipe.SubPosition, recipe.SubSize, o);
-            var ass = SubtitleStyles.BuildAss(capWords, style, hook, outDur, keywords, recipe.HookStyle, o);
+            bool dualLayout = recipe.Layout == "dual" && !string.IsNullOrEmpty(recipe.SecondVideo) && File.Exists(recipe.SecondVideo);
+            // у Split 50/50 субтитри внизу закрили б друге відео — ставимо їх на стик половин
+            style = style.Placed(dualLayout && (recipe.SubPosition ?? "Низ") == "Низ" ? "Центр" : recipe.SubPosition, recipe.SubSize, o);
+            var ass = SubtitleStyles.BuildAss(capWords, style, hook, finalDur, keywords, recipe.HookStyle, o);
             File.WriteAllText(Path.Combine(dir, assName), ass, new UTF8Encoding(false));
 
+            // композиція (з ViralCut2): друге відео знизу (Split 50/50) або в куті (картинка в картинці)
+            bool second = (recipe.Layout == "dual" || recipe.Layout == "pip") && !string.IsNullOrEmpty(recipe.SecondVideo) && File.Exists(recipe.SecondVideo);
+            bool dual = second && dualLayout;
+            var mainSize = dual ? new Size(o.Width, Even(o.Height / 2.0)) : o;
             bool logo = !string.IsNullOrEmpty(recipe.LogoPath) && File.Exists(recipe.LogoPath);
+            string musicFile = null;
+            if (!string.IsNullOrEmpty(recipe.MusicPath))
+            {
+                try { musicFile = await Music.ResolveAsync(recipe.MusicPath, ct); }
+                catch (OperationCanceledException) { throw; }
+                catch { musicFile = null; }
+            }
+            bool hasAudio = await HasAudioAsync(video, ct);
+
             string frame;
             if (recipe.Layout == "stream" && cam.Width > 0 && StreamFits(o)) frame = StreamFilter(src, o, cam);
-            else if (recipe.Layout == "fit") frame = FitFilter(o);
-            else frame = CropFilter(src, o, clip.FaceX, recipe.TrackFace ? clip.FacePath : null);
+            else if (recipe.Layout == "fit") frame = FitFilter(mainSize);
+            else frame = CropFilter(src, mainSize, clip.FaceX, recipe.TrackFace ? clip.FacePath : null);
             if (recipe.ColorBoost) frame += ",eq=contrast=1.07:saturation=1.2:brightness=0.015:gamma=0.98,unsharp=5:5:0.45:5:5:0";
 
-            var af = new List<string>();
-            if (recipe.EnhanceAudio) af.Add("highpass=f=70,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11");
-            if (recipe.Fades) af.Add("afade=t=in:st=0:d=0.2,afade=t=out:st=" + Num(Math.Max(0, outDur - 0.35)) + ":d=0.35");
+            // входи: 0 — відео, далі друге відео, логотип, музика
+            var inputs = new StringBuilder(" -ss " + F(clip.Start) + " -t " + F(clip.Duration) + " -i " + Tools.Q(video));
+            int next = 1, secIdx = -1, logoIdx = -1, musIdx = -1;
+            string lim = " -t " + F(finalDur + 1);   // зациклене друге відео й музика — рівно на довжину кліпу, інакше FFmpeg накопичує кадри в пам'яті
+            if (second) { inputs.Append(" -stream_loop -1").Append(lim).Append(" -i ").Append(Tools.Q(recipe.SecondVideo)); secIdx = next++; }
+            if (logo) { inputs.Append(" -i ").Append(Tools.Q(recipe.LogoPath)); logoIdx = next++; }
+            if (musicFile != null) { inputs.Append(" -stream_loop -1").Append(lim).Append(" -i ").Append(Tools.Q(musicFile)); musIdx = next++; }
 
-            string vf, audioMap, afArg = "";
+            var g = new StringBuilder();
+            string v, a = hasAudio ? "0:a" : null;
             if (spans != null)
             {
                 // кадр → розрізати на відрізки → склеїти разом зі звуком
                 int n = spans.Count;
-                var sb = new StringBuilder();
-                sb.Append("[0:v]").Append(frame).Append(",split=").Append(n);
-                for (int i = 0; i < n; i++) sb.Append("[cs").Append(i).Append("]");
-                sb.Append(";[0:a]asplit=").Append(n);
-                for (int i = 0; i < n; i++) sb.Append("[ca").Append(i).Append("]");
+                g.Append("[0:v]").Append(frame).Append(",split=").Append(n);
+                for (int i = 0; i < n; i++) g.Append("[cs").Append(i).Append("]");
+                if (a != null)
+                {
+                    g.Append(";[0:a]asplit=").Append(n);
+                    for (int i = 0; i < n; i++) g.Append("[ca").Append(i).Append("]");
+                }
                 for (int i = 0; i < n; i++)
                 {
-                    sb.Append(";[cs").Append(i).Append("]trim=").Append(Num(spans[i].Start)).Append(":").Append(Num(spans[i].End)).Append(",setpts=PTS-STARTPTS[cv").Append(i).Append("]");
-                    sb.Append(";[ca").Append(i).Append("]atrim=").Append(Num(spans[i].Start)).Append(":").Append(Num(spans[i].End)).Append(",asetpts=PTS-STARTPTS[cx").Append(i).Append("]");
+                    g.Append(";[cs").Append(i).Append("]trim=").Append(Num(spans[i].Start)).Append(":").Append(Num(spans[i].End)).Append(",setpts=PTS-STARTPTS[cv").Append(i).Append("]");
+                    if (a != null) g.Append(";[ca").Append(i).Append("]atrim=").Append(Num(spans[i].Start)).Append(":").Append(Num(spans[i].End)).Append(",asetpts=PTS-STARTPTS[cx").Append(i).Append("]");
                 }
-                sb.Append(";");
-                for (int i = 0; i < n; i++) sb.Append("[cv").Append(i).Append("][cx").Append(i).Append("]");
-                sb.Append("concat=n=").Append(n).Append(":v=1:a=1[vcat][acat];[acat]").Append(af.Count > 0 ? string.Join(",", af) : "anull").Append("[aout];[vcat]");
-                vf = sb.ToString();
-                audioMap = " -map \"[aout]\"";
-                bool first = true;
-                Func<string> sep = () => { if (first) { first = false; return ""; } return ","; };
-                if (recipe.AutoZoom) vf += sep() + ZoomFilter(words, outDur, o);
-                if (capWords.Count > 0 || hook != null) vf += sep() + "subtitles=" + assName + fontsArg;
-                if (first) vf += "null";
+                g.Append(";");
+                for (int i = 0; i < n; i++) { g.Append("[cv").Append(i).Append("]"); if (a != null) g.Append("[cx").Append(i).Append("]"); }
+                g.Append("concat=n=").Append(n).Append(":v=1:a=").Append(a != null ? 1 : 0).Append("[vcat]").Append(a != null ? "[acat]" : "");
+                v = "vcat"; if (a != null) a = "acat";
             }
             else
             {
-                vf = "[0:v]" + frame;
-                if (recipe.AutoZoom) vf += "," + ZoomFilter(words, outDur, o);
-                if (capWords.Count > 0 || hook != null) vf += ",subtitles=" + assName + fontsArg;
-                audioMap = " -map 0:a?";
-                afArg = af.Count > 0 ? " -af \"" + string.Join(",", af) + "\"" : "";
+                g.Append("[0:v]").Append(frame).Append("[vbase]");
+                v = "vbase";
+            }
+            Action<string, string> chain = (filter, label) => { g.Append(";[").Append(v).Append("]").Append(filter).Append("[").Append(label).Append("]"); v = label; };
+            // швидкість — до наближення: zoompan сам розставляє час кадрів і після нього setpts ламає синхронізацію
+            if (fast) chain("setpts=PTS/" + Num(speed) + ",fps=30", "vspd");
+            if (recipe.AutoZoom) chain(ZoomFilter(subWords, finalDur, mainSize), "vzoom");
+            if (second)
+            {
+                if (dual)
+                {
+                    int bh = o.Height - mainSize.Height;
+                    g.Append(";[").Append(secIdx).Append(":v]scale=").Append(o.Width).Append(":").Append(bh).Append(":force_original_aspect_ratio=increase,crop=")
+                     .Append(o.Width).Append(":").Append(bh).Append(",setsar=1,fps=30[sec]");
+                    g.Append(";[").Append(v).Append("][sec]vstack=inputs=2,setsar=1[vcomp]");
+                }
+                else
+                {
+                    var pr = PipRect(o);
+                    g.Append(";[").Append(secIdx).Append(":v]scale=").Append(pr.Width).Append(":").Append(pr.Height).Append(":force_original_aspect_ratio=increase,crop=")
+                     .Append(pr.Width).Append(":").Append(pr.Height).Append(",setsar=1,fps=30[sec]");
+                    g.Append(";[").Append(v).Append("][sec]overlay=").Append(pr.X).Append(":").Append(pr.Y).Append(":eof_action=repeat:shortest=0[vcomp]");
+                }
+                v = "vcomp";
             }
             if (logo)
-                vf += "[base];[1:v]scale=220:-1,format=rgba,colorchannelmixer=aa=0.9[lg];[base][lg]" + LogoOverlay(recipe.LogoPos);
-            if (recipe.Fades)
-                vf += ",fade=t=in:st=0:d=0.25,fade=t=out:st=" + Num(Math.Max(0, outDur - 0.35)) + ":d=0.35";
-            vf += "[v]";
-            var inputs = " -i " + Tools.Q(video) + (logo ? " -i " + Tools.Q(recipe.LogoPath) : "");
+            {
+                int lw = Even(o.Width * Math.Max(5, Math.Min(95, recipe.LogoScale > 0 ? recipe.LogoScale : 20)) / 100.0);
+                g.Append(";[").Append(logoIdx).Append(":v]scale=").Append(lw).Append(":-1,format=rgba,colorchannelmixer=aa=0.9[lg]");
+                g.Append(";[").Append(v).Append("][lg]").Append(LogoOverlay(recipe.LogoPos)).Append("[vlogo]");
+                v = "vlogo";
+            }
+            if (capWords.Count > 0 || hook != null) chain("subtitles=" + assName + fontsArg, "vsub");
+            if (recipe.Fades) chain("fade=t=in:st=0:d=0.25,fade=t=out:st=" + Num(Math.Max(0, finalDur - 0.35)) + ":d=0.35", "vfade");
+            chain("format=yuv420p", "v");
+
+            // звук: репліки → швидкість → чистий звук → музика з приглушенням → згасання
+            string audioMap;
+            var voice = new List<string>();
+            if (fast) voice.Add("atempo=" + Num(speed));
+            if (recipe.EnhanceAudio) voice.Add("highpass=f=70,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11");
+            voice.Add("aformat=sample_rates=48000:channel_layouts=stereo");
+            var tail = recipe.Fades ? "afade=t=in:st=0:d=0.2,afade=t=out:st=" + Num(Math.Max(0, finalDur - 0.35)) + ":d=0.35" : "anull";
+            if (a != null || musIdx >= 0)
+            {
+                double vol = Math.Max(1, Math.Min(100, recipe.MusicVolume > 0 ? recipe.MusicVolume : 15)) / 100.0;
+                if (a != null)
+                {
+                    g.Append(";[").Append(a).Append("]").Append(string.Join(",", voice));
+                    if (musIdx >= 0)
+                    {
+                        g.Append(recipe.MusicDuck ? ",asplit=2[voice][sc]" : "[voice]");
+                        g.Append(";[").Append(musIdx).Append(":a]aformat=sample_rates=48000:channel_layouts=stereo,volume=").Append(Num(vol)).Append("[bgm]");
+                        if (recipe.MusicDuck)
+                            g.Append(";[bgm][sc]sidechaincompress=threshold=0.025:ratio=6:attack=25:release=320[duck];[voice][duck]");
+                        else g.Append(";[voice][bgm]");
+                        g.Append("amix=inputs=2:duration=first:dropout_transition=0:normalize=0,").Append(tail).Append("[aout]");
+                    }
+                    else g.Append(",").Append(tail).Append("[aout]");
+                }
+                else
+                {
+                    g.Append(";[").Append(musIdx).Append(":a]aformat=sample_rates=48000:channel_layouts=stereo,volume=").Append(Num(vol))
+                     .Append(",atrim=0:").Append(Num(finalDur)).Append(",asetpts=PTS-STARTPTS,").Append(tail).Append("[aout]");
+                }
+                audioMap = " -map \"[aout]\" -c:a aac -b:a 160k -ar 48000";
+            }
+            else audioMap = " -an";
+            string vf = g.ToString();
             var tmp = outPath + ".tmp.mp4";
             Func<string, string> argsFor = enc => "-y -v error -nostats -progress pipe:1 -filter_threads " + Tools.Threads +
-                       " -ss " + F(clip.Start) + " -t " + F(clip.Duration) +
-                       inputs + " -filter_complex \"" + vf + "\" -map \"[v]\"" + audioMap + afArg + " -sn -dn -t " + F(outDur) +
-                       " " + Encoders.Args(enc) + " -r 30 -c:a aac -b:a 160k -ar 48000" +
-                       " -movflags +faststart " + Tools.Q(tmp);
-            double total = outDur;
+                       inputs + " -filter_complex \"" + vf + "\" -map \"[v]\"" + audioMap + " -sn -dn -t " + F(finalDur) +
+                       " " + Encoders.Args(enc) + " -r 30 -movflags +faststart " + Tools.Q(tmp);
+            double total = finalDur;
             Action<string> onLine = line =>
             {
                 if (line.StartsWith("out_time_ms=") && progress != null)

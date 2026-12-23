@@ -42,7 +42,7 @@ namespace ViralForge
         static readonly string[][] SubSizes = { new[] { "Малий", "80" }, new[] { "Звичайний", "100" }, new[] { "Великий", "120" }, new[] { "Дуже великий", "140" } };
         static readonly string[][] LiveLimits = { new[] { "До кінця ефіру", "0" }, new[] { "30 хвилин", "30" }, new[] { "1 година", "60" }, new[] { "2 години", "120" }, new[] { "4 години", "240" } };
         RangeBar rangeBar;
-        TextBox rangeFromBox, rangeToBox, keywordsBox;
+        TextBox rangeFromBox, rangeToBox, keywordsBox, aiPromptBox;
         Toggle captionsToggle, hookToggle, audioToggle, zoomToggle, colorToggle, fadeToggle, autoPublishCheck, pausesToggle, adsToggle, trackToggle;
         Dropdown fontDd;
         ChoiceGallery styleGallery, hookGallery;
@@ -179,16 +179,20 @@ namespace ViralForge
             lenDd.SelectedIndexChanged += (s, e) => UpdateSummary();
             keywordsBox = new TextBox();
             keywordsBox.TextChanged += (s, e) => { recipe.Keywords = keywordsBox.Text; UpdateSummary(); };
+            aiPromptBox = new TextBox();
+            aiPromptBox.TextChanged += (s, e) => { recipe.AiPrompt = string.IsNullOrWhiteSpace(aiPromptBox.Text) ? null : aiPromptBox.Text.Trim(); UpdateSummary(); };
             pausesToggle = T(null); pausesToggle.CheckedChanged += (s, e) => { recipe.CutPauses = pausesToggle.Checked; UpdateSummary(); };
             adsToggle = T(null); adsToggle.CheckedChanged += (s, e) => { recipe.SkipAds = adsToggle.Checked; UpdateSummary(); };
             var cutCard = CardOf(Stack(
                 SettingRow(Glyphs.Cut, "Нарізка", "До 200 кліпів з одного відео", clipsDd, lenDd), 0,
-                SettingRow(Glyphs.Play, "Формат кадру", "9:16, 4:5, 1:1 або 16:9", aspectDd), 0,
+                SettingRow(Glyphs.Play, "Формат кадру", "8 форматів: від 9:16 для шортсів до 21:9 для кіно", aspectDd), 0,
                 (liveRow = SettingRow(Glyphs.Clock, "Прямий ефір", "Іде трансляція: запишу її і наріжу моменти по ходу — кількість кліпів рахується на годину ефіру", liveDd)), 0,
                 SettingRow(Glyphs.Clock, "Вирізати паузи", "Прибирає мовчання всередині кліпу — темп як у топових шортсах", pausesToggle), 0,
                 SettingRow(Glyphs.Stop, "Пропускати рекламу", "Вставки з «промокод», «посилання в описі», «спонсор» не потрапляють у кліпи", adsToggle), 0,
                 Caption("Моменти, які обов’язково включити (необов’язково)"), 0,
-                new Field(keywordsBox, 0, "Наприклад: гроші, бізнес, порада — фрагменти з цими словами отримають пріоритет"), 0));
+                new Field(keywordsBox, 0, "Наприклад: гроші, бізнес, порада — фрагменти з цими словами отримають пріоритет"), 0,
+                Caption("ШІ-режим: опишіть своїми словами, що шукати (потрібна модель у «Помічнику»)"), 0,
+                new Field(aiPromptBox, 0, "Наприклад: смішні моменти й суперечки, де гість ділиться порадою про гроші"), 0));
 
             // --- головне: субтитри, переклад, гачок ---
             captionsToggle = T(null);
@@ -485,6 +489,7 @@ namespace ViralForge
             liveRow.Visible = false;
             lenDd.SelectedIndex = 0;
             keywordsBox.Text = recipe.Keywords ?? "";
+            aiPromptBox.Text = recipe.AiPrompt ?? "";
             captionsToggle.Checked = recipe.Captions;
             styleGallery.SelectedItem = SubtitleStyles.Get(settings.SubtitleStyle).Name;
             translateDd.SelectedIndex = Math.Max(0, Array.FindIndex(Languages, l => l[1] == (recipe.TranslateTo ?? "")));
@@ -640,6 +645,7 @@ namespace ViralForge
             if (recipe.Layout == "pip") fx.Add(string.IsNullOrEmpty(recipe.SecondVideo) ? "картинка в картинці (оберіть відео!)" : "картинка в картинці");
             if (Math.Abs((recipe.Speed > 0 ? recipe.Speed : 1) - 1) > 0.01) fx.Add(recipe.Speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "×");
             if (!string.IsNullOrEmpty(recipe.MusicPath)) fx.Add("музика: " + Music.Label(recipe.MusicPath));
+            if (!string.IsNullOrEmpty(recipe.AiPrompt)) fx.Add("ШІ-режим");
             if (recipe.SubPosition != null && recipe.SubPosition != "Низ") fx.Add("субтитри: " + recipe.SubPosition.ToLowerInvariant());
             if (!string.IsNullOrEmpty(recipe.LogoPath)) fx.Add("логотип");
             add("Обробка", fx.Count == 0 ? "—" : string.Join(", ", fx), Theme.Text);

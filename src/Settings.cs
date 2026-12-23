@@ -32,6 +32,11 @@ namespace ViralForge
         public string WhisperLang { get; set; }      // auto | uk | ru | en …
         public string YouTubeQuality { get; set; }   // 1080 | 720 | 480
         public bool EconomyMode { get; set; }        // довгі відео: качати лише звук і потрібні шматки
+        // ШІ-помічник (з ViralCut 1.6) — необов’язковий: без нього працюють вбудовані правила
+        public string AiProvider { get; set; }       // rules | ollama | lmstudio | openai | deepseek | custom
+        public string AiBase { get; set; }
+        public string AiModel { get; set; }
+        public string AiKeyProtected { get; set; }
         public int Power { get; set; }               // скільки потужності віддавати обробці, %
         public List<ChannelInfo> Channels { get; set; }
         public List<PublishedItem> Published { get; set; }
@@ -57,6 +62,7 @@ namespace ViralForge
             Encoder = "auto";
             WhisperMode = "auto"; WhisperModel = "small"; WhisperLang = "auto";
             YouTubeQuality = "1080"; EconomyMode = true;
+            AiProvider = "rules";
             Power = 100;
         }
 
@@ -174,6 +180,19 @@ namespace ViralForge
         {
             foreach (var c in Channels) if (c.Id == id) return c;
             return null;
+        }
+
+        public object ShallowCopy() { return MemberwiseClone(); }
+
+        /// <summary>Повертає налаштування з копії (скасування правок помічника): лише прості поля, без каналів і списків.</summary>
+        public void CopyFrom(AppSettings o)
+        {
+            foreach (var pi in typeof(AppSettings).GetProperties())
+            {
+                if (!pi.CanWrite || !pi.CanRead) continue;
+                var t = pi.PropertyType;
+                if (t.IsPrimitive || t == typeof(string) || t == typeof(decimal) || t.IsEnum) pi.SetValue(this, pi.GetValue(o, null), null);
+            }
         }
 
         public static string Protect(string plain)

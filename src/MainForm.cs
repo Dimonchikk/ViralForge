@@ -33,7 +33,7 @@ namespace ViralForge
         System.Windows.Forms.Timer updateTimer;
 
         // індекси сторінок
-        const int PHome = 0, PClips = 1, PCalendar = 2, PReport = 3, PChannels = 4, PLog = 5, PSettings = 6, PCreate = 7;
+        const int PHome = 0, PClips = 1, PCalendar = 2, PReport = 3, PChannels = 4, PLog = 5, PSettings = 6, PAssistant = 7, PCreate = 8;
 
         public MainForm()
         {
@@ -62,6 +62,7 @@ namespace ViralForge
             nav.Items.Add(new SideNav.Item(Glyphs.People, "Канали"));
             nav.Items.Add(new SideNav.Item(Glyphs.Log, "Журнал") { Bottom = true });
             nav.Items.Add(new SideNav.Item(Glyphs.Settings, "Налаштування") { Bottom = true });
+            nav.Items.Add(new SideNav.Item(Glyphs.Sparkle, "Помічник"));
             nav.Collapsed = settings.NavCollapsed;
             nav.Width = nav.Collapsed ? 76 : 232;
             nav.SelectedChanged += (s, e) => { if (!navSync) ShowPage(nav.SelectedIndex); };
@@ -79,6 +80,7 @@ namespace ViralForge
             pages.Add(BuildChannelsTab());
             pages.Add(BuildLogPage());
             pages.Add(BuildSettingsTab());
+            pages.Add(BuildAssistantPage());
             pages.Add(BuildCreatePage());
 
             content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };

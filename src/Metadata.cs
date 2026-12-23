@@ -76,7 +76,8 @@ namespace ViralForge
         public static void Fill(ClipItem clip, Job job, AppSettings s)
         {
             var kws = Keywords(clip.Text + " " + clip.Text, 6);
-            var hook = Hook(clip.Text, job.SourceTitle);
+            // гачок, який дав ШІ-режим, залишаємо — він уже під запит користувача
+            var hook = clip.Reason != null && clip.Reason.StartsWith("ШІ") && !string.IsNullOrWhiteSpace(clip.Hook) ? clip.Hook : Hook(clip.Text, job.SourceTitle);
             clip.Hook = hook;
             var vars = new Dictionary<string, string>();
             vars["hook"] = hook;

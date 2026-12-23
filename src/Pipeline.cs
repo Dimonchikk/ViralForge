@@ -235,6 +235,20 @@ namespace ViralForge
             int minLen = job.MinLen > 0 ? job.MinLen : settings.MinSeconds, maxLen = job.MaxLen > 0 ? job.MaxLen : settings.MaxSeconds;
             var clips = Highlights.Find(Math.Max(info.Duration, loud.Length), info.Heatmap, loud, words, count, minLen, maxLen, job.RangeStart, job.RangeEnd, RecipeOf(job).Keywords, RecipeOf(job).SkipAds, reactions);
             if (Highlights.AdBlocksFound > 0) log("Пропущено рекламних вставок: " + Highlights.AdBlocksFound);
+            // ШІ-режим: модель обирає моменти за описом (якщо підключена); інакше — звичайний пошук
+            var aiPrompt = RecipeOf(job).AiPrompt;
+            if (!string.IsNullOrWhiteSpace(aiPrompt))
+            {
+                var cfg = Assistant.ConfigOf(settings);
+                if (cfg.Rules) log("ШІ-режим: модель не підключена (Помічник → модель) — шукаю моменти звичайним способом.");
+                else
+                {
+                    Status(job, "ШІ обирає моменти", 45);
+                    var ai = await Assistant.PlanClipsAsync(cfg, words, aiPrompt, count, minLen, maxLen, job.RangeStart, job.RangeEnd, ct);
+                    if (ai != null && ai.Count > 0) { clips = ai; log("ШІ-режим: модель обрала " + ai.Count + " моментів за запитом «" + aiPrompt + "»."); }
+                    else log("ШІ-режим: модель не дала результату — беру звичайний пошук.");
+                }
+            }
             if (clips.Count == 0) throw new Exception("Не знайшлося фрагментів потрібної довжини.");
             if (clips.Count < count)
                 log("Знайдено фрагментів: " + clips.Count + " з " + count + " — довжини відео вистачило лише на стільки кліпів без повторів.");

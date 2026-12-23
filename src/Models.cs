@@ -135,6 +135,7 @@ namespace ViralForge
         public bool MusicDuck { get; set; }          // приглушати музику, коли говорять
         public double Speed { get; set; }            // 0.8–1.5×
         public int LogoScale { get; set; }           // ширина логотипа, % від ширини кадру
+        public string AiPrompt { get; set; }         // ШІ-режим (з ViralCut 1.6): що шукати у відео, своїми словами
 
         public Recipe()
         {

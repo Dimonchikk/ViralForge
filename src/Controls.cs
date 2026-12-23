@@ -1780,6 +1780,15 @@ namespace ViralForge
             Invalidate();
         }
 
+        /// <summary>Прокрутити в самий низ (чат помічника).</summary>
+        public void ScrollToEnd()
+        {
+            PerformLayout();
+            scroll = MaxScroll;
+            child.Top = -scroll;
+            Invalidate();
+        }
+
         protected override void OnLayout(LayoutEventArgs levent)
         {
             if (inLayout) return;

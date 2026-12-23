@@ -178,6 +178,30 @@ namespace ViralForge
                 video = await Downloader.DownloadVideoAsync(info, work, p => Status(job, "Завантаження відео " + p + "%", 6 + p * 34 / 100), ct);
             }
 
+            // локальне розпізнавання мови (з ViralCut): коли субтитрів немає (Twitch, TikTok, свій файл) або так вибрано
+            var rcw = RecipeOf(job);
+            bool ownSrt = !string.IsNullOrEmpty(rcw.SrtPath) && File.Exists(rcw.SrtPath);
+            if (!ownSrt && settings.WhisperMode != "off" && (words.Count == 0 || settings.WhisperMode == "always"))
+            {
+                try
+                {
+                    double wFrom = Math.Max(0, job.RangeStart), wTo = job.RangeEnd > 0 ? job.RangeEnd : 0;
+                    var lang = !string.IsNullOrEmpty(rcw.CaptionLang) ? rcw.CaptionLang.Split('-')[0] : settings.WhisperLang;
+                    log("Розпізнаю мову локально (Whisper, " + Whisper.Find(settings.WhisperModel).Label + ")…");
+                    var ww = await Whisper.TranscribeAsync(video, wFrom, wTo, lang, settings.WhisperModel, work, log,
+                        p => Status(job, "Розпізнавання мови " + p + "%", 40), ct);
+                    if (ww.Count > 0)
+                    {
+                        words = ww;
+                        log("Whisper: " + words.Count + " слів");
+                    }
+                    else log("Whisper не почув мови — кліпи будуть без тексту.");
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { log("Whisper: " + ex.Message + (words.Count > 0 ? " — беру субтитри YouTube." : " — кліпи будуть без тексту.")); }
+            }
+            Captions.Save(work, words);
+
             Status(job, "Аналіз гучності", 41);
             var loud = await Highlights.LoudnessAsync(video, work, ct);
 
@@ -273,9 +297,10 @@ namespace ViralForge
             var work = Downloader.WorkDir(job.VideoId);
             var video = !string.IsNullOrEmpty(clip.SourceFile) && File.Exists(clip.SourceFile) ? clip.SourceFile : Path.Combine(work, "source.mp4");
             if (!File.Exists(video)) throw new Exception("Вихідне відео видалено з кешу. Додайте посилання знову.");
-            List<Word> words = new List<Word>();
+            List<Word> words = Captions.Load(work) ?? new List<Word>();
             var rcr = RecipeOf(job);
-            if (!string.IsNullOrEmpty(rcr.SrtPath) && File.Exists(rcr.SrtPath)) words = Captions.ParseSrtFile(rcr.SrtPath);
+            if (words.Count > 0) { }
+            else if (!string.IsNullOrEmpty(rcr.SrtPath) && File.Exists(rcr.SrtPath)) words = Captions.ParseSrtFile(rcr.SrtPath);
             else if (job.IsLocal()) words = Captions.FromSidecar(job.Url);
             else if (job.CaptionFile != null && File.Exists(job.CaptionFile)) words = Captions.ParseJson3(File.ReadAllText(job.CaptionFile));
             else

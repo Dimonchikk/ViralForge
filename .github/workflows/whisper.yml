@@ -1,0 +1,102 @@
+name: Whisper binaries
+
+# Збирає whisper-cli.exe (процесор) і whisper-cli-vulkan.exe (відеокарта через Vulkan)
+# і кладе їх у реліз «whisper-bin». ViralForge завантажує їх звідти, коли вперше потрібне розпізнавання мови.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Тег whisper.cpp (порожньо — остання версія)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Get whisper.cpp
+        shell: pwsh
+        run: |
+          $ref = '${{ inputs.ref }}'
+          if (-not $ref) {
+            $ref = (Invoke-RestMethod -Headers @{ Authorization = "Bearer ${{ github.token }}" } https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest).tag_name
+          }
+          Write-Host "whisper.cpp $ref"
+          git clone --depth 1 --branch $ref https://github.com/ggml-org/whisper.cpp.git whisper_src
+          if ($LASTEXITCODE -ne 0) { throw "clone failed" }
+          "WHISPER_REF=$ref" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build CPU
+        shell: pwsh
+        run: |
+          # GGML_NATIVE=OFF — щоб працювало на будь-якому процесорі з AVX2, а не лише на процесорі збирача
+          cmake -S whisper_src -B b_cpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON `
+            -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF
+          if ($LASTEXITCODE -ne 0) { throw "configure failed" }
+          cmake --build b_cpu --target whisper-cli -j
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          $exe = Get-ChildItem b_cpu -Recurse -Filter whisper-cli.exe | Select-Object -First 1
+          Copy-Item $exe.FullName out/whisper-cli.exe
+
+      - name: Vulkan SDK
+        id: vk
+        continue-on-error: true
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          vulkan_version: 1.4.309.0
+          optional_components: com.lunarg.vulkan.vma
+          install_runtime: true
+          cache: true
+          stripdown: true
+
+      - name: Build Vulkan
+        if: steps.vk.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cmake -S whisper_src -B b_vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_VULKAN=ON `
+            -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF
+          if ($LASTEXITCODE -ne 0) { throw "configure failed" }
+          cmake --build b_vk --target whisper-cli -j
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          $exe = Get-ChildItem b_vk -Recurse -Filter whisper-cli.exe | Select-Object -First 1
+          Copy-Item $exe.FullName out/whisper-cli-vulkan.exe
+
+      - name: Test on sample
+        shell: pwsh
+        run: |
+          curl.exe -fL --retry 5 -o base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin
+          if ($LASTEXITCODE -ne 0) { throw "model download failed" }
+          & out/whisper-cli.exe -m base.bin -f whisper_src/samples/jfk.wav -l auto -ml 1 -sow -oj -pp -ng -of jfk
+          if ($LASTEXITCODE -ne 0) { throw "whisper-cli failed ($LASTEXITCODE)" }
+          $j = Get-Content jfk.json -Raw | ConvertFrom-Json
+          $words = $j.transcription | ForEach-Object { $_.text }
+          Write-Host ("Слів: {0}" -f $words.Count)
+          Write-Host ($words -join '|')
+          if ($words.Count -lt 10) { throw "too few words" }
+          Get-Item out/*.exe | ForEach-Object { Write-Host ("{0}: {1} КБ" -f $_.Name, [math]::Round($_.Length / 1KB)) }
+
+      - name: Publish to release whisper-bin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if ! gh release view whisper-bin >/dev/null 2>&1; then
+            gh release create whisper-bin --prerelease --title "Whisper (службовий реліз)" \
+              --notes "Службові файли для розпізнавання мови. ViralForge завантажує їх сам — качати вручну не треба. whisper.cpp $WHISPER_REF, MIT."
+          fi
+          gh release upload whisper-bin out/*.exe --clobber

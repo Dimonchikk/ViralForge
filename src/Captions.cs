@@ -7,6 +7,23 @@ namespace ViralForge
 {
     static class Captions
     {
+        /// <summary>Слова проєкту — у робочій папці, щоб перерендер брав ті самі (Whisper, SRT чи YouTube).</summary>
+        public static void Save(string work, List<Word> words)
+        {
+            try { System.IO.File.WriteAllText(System.IO.Path.Combine(work, "words.json"), Json.Serialize(words ?? new List<Word>())); } catch { }
+        }
+
+        public static List<Word> Load(string work)
+        {
+            try
+            {
+                var p = System.IO.Path.Combine(work, "words.json");
+                if (System.IO.File.Exists(p)) return Json.Deserialize<List<Word>>(System.IO.File.ReadAllText(p));
+            }
+            catch { }
+            return null;
+        }
+
         class Token { public double Start; public double EventEnd; public string Text; }
 
         /// <summary>Розбирає формат YouTube json3. Автосубтитри мають час кожного слова (tOffsetMs).</summary>

@@ -27,6 +27,11 @@ namespace ViralForge
         public bool UploadCover { get; set; }
         public string DefaultChannelId { get; set; }
         public string Encoder { get; set; }          // "auto" | "gpu" | "cpu"
+        public string WhisperMode { get; set; }      // "auto" — коли немає субтитрів, "always" — завжди, "off" — ніколи
+        public string WhisperModel { get; set; }     // base | small | medium | turbo
+        public string WhisperLang { get; set; }      // auto | uk | ru | en …
+        public string YouTubeQuality { get; set; }   // 1080 | 720 | 480
+        public bool EconomyMode { get; set; }        // довгі відео: качати лише звук і потрібні шматки
         public int Power { get; set; }               // скільки потужності віддавати обробці, %
         public List<ChannelInfo> Channels { get; set; }
         public List<PublishedItem> Published { get; set; }
@@ -50,6 +55,8 @@ namespace ViralForge
             Recipe = new Recipe();
             NavCollapsed = true;
             Encoder = "auto";
+            WhisperMode = "auto"; WhisperModel = "small"; WhisperLang = "auto";
+            YouTubeQuality = "1080"; EconomyMode = true;
             Power = 100;
         }
 
@@ -94,6 +101,10 @@ namespace ViralForge
             if (s.ClipsPerVideo > 200) s.ClipsPerVideo = 200;
             if (s.Power < 25 || s.Power > 100) s.Power = 100;
             if (string.IsNullOrEmpty(s.Encoder)) s.Encoder = "auto";
+            if (string.IsNullOrEmpty(s.WhisperMode)) s.WhisperMode = "auto";
+            if (string.IsNullOrEmpty(s.WhisperModel)) s.WhisperModel = "small";
+            if (string.IsNullOrEmpty(s.WhisperLang)) s.WhisperLang = "auto";
+            if (string.IsNullOrEmpty(s.YouTubeQuality)) s.YouTubeQuality = "1080";
             if (string.IsNullOrEmpty(s.Recipe.Aspect)) s.Recipe.Aspect = "9:16";
             if (string.IsNullOrEmpty(s.Recipe.SubPosition)) s.Recipe.SubPosition = "Низ";
             if (s.Recipe.SubSize < 50) s.Recipe.SubSize = 100;

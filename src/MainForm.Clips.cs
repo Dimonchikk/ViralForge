@@ -320,6 +320,7 @@ namespace ViralForge
                     new KeyValuePair<string, int>("Темп мови", c.ScoreTempo));
                 clipInfo.Text = T(c.Start) + "–" + T(c.End) + " · " + c.Duration.ToString("0") + " с" +
                                 (c.FaceX >= 0 ? " · кадр за обличчям" : "") +
+                                (!string.IsNullOrEmpty(c.Reason) ? "\nЧому: " + c.Reason : "") +
                                 (c.Published ? "\nYouTube: " + BestTime.Format(c.PublishAtUtc) : "");
                 publishOneBtn.Visible = !c.Published;
             }

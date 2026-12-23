@@ -219,10 +219,21 @@ namespace ViralForge
             Status(job, "Аналіз гучності", 41);
             var loud = await Highlights.LoudnessAsync(video, work, ct);
 
+            Status(job, "Шукаю сміх і оплески", 43);
+            Reactions.Result reactions = null;
+            try
+            {
+                reactions = await Reactions.DetectAsync(video, work, ct);
+                if (reactions.Laughter.Count + reactions.Applause.Count > 0)
+                    log("Реакції аудиторії: сміх — " + reactions.Laughter.Count + ", оплески — " + reactions.Applause.Count);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { log("Пошук реакцій пропущено: " + ex.Message); }
+
             Status(job, "Пошук цікавих моментів", 45);
             int count = job.ClipCount > 0 ? job.ClipCount : settings.ClipsPerVideo;
             int minLen = job.MinLen > 0 ? job.MinLen : settings.MinSeconds, maxLen = job.MaxLen > 0 ? job.MaxLen : settings.MaxSeconds;
-            var clips = Highlights.Find(Math.Max(info.Duration, loud.Length), info.Heatmap, loud, words, count, minLen, maxLen, job.RangeStart, job.RangeEnd, RecipeOf(job).Keywords, RecipeOf(job).SkipAds);
+            var clips = Highlights.Find(Math.Max(info.Duration, loud.Length), info.Heatmap, loud, words, count, minLen, maxLen, job.RangeStart, job.RangeEnd, RecipeOf(job).Keywords, RecipeOf(job).SkipAds, reactions);
             if (Highlights.AdBlocksFound > 0) log("Пропущено рекламних вставок: " + Highlights.AdBlocksFound);
             if (clips.Count == 0) throw new Exception("Не знайшлося фрагментів потрібної довжини.");
             if (clips.Count < count)

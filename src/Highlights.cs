@@ -80,7 +80,8 @@ namespace ViralForge
         /// Шукає найцікавіші фрагменти: графік «найчастіше переглядають», сплески гучності і щільність мови.
         /// </summary>
         public static List<ClipItem> Find(double duration, List<HeatPoint> heat, double[] loud, List<Word> words,
-                                          int count, int minLen, int maxLen, double rangeStart = 0, double rangeEnd = 0, string include = null, bool skipAds = true)
+                                          int count, int minLen, int maxLen, double rangeStart = 0, double rangeEnd = 0, string include = null, bool skipAds = true,
+                                          Reactions.Result reactions = null)
         {
             int n = (int)Math.Ceiling(Math.Max(duration, loud.Length));
             if (n < minLen) { minLen = Math.Max(5, n - 1); maxLen = Math.Max(minLen, n); }
@@ -115,6 +116,9 @@ namespace ViralForge
                 if (i < 5) score[i] *= 0.5; // перші секунди часто інтро
                 if (i > n - 8) score[i] *= 0.5; // кінцівка з «підписуйтесь»
             }
+            // сміх і оплески (з ViralCut 1.6): реакція аудиторії — сильний сигнал навіть без тексту
+            var react = reactions != null ? reactions.PerSecond(n) : new double[n];
+            for (int i = 0; i < n; i++) score[i] += 0.35 * react[i];
             // «моменти, які треба включити»: секунди, де звучать ці слова, отримують бонус
             var stems = (include ?? "").Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .SelectMany(p => p.Trim().ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
@@ -227,6 +231,18 @@ namespace ViralForge
                 c.ScoreViews = hasHeat ? Math.Min(99, 40 + avg(heatS, a, b) * 6 / 10) : 0;
                 c.ScoreEnergy = Math.Min(99, 40 + avg(audioArr, a, b) * 6 / 10);
                 c.ScoreTempo = hasWords ? Math.Min(99, 40 + avg(speech, a, b) * 6 / 10) : 0;
+                // чому вибрано (як у ViralCut2): коротко для редактора кліпу
+                var why = new List<string>();
+                if (reactions != null)
+                {
+                    if (reactions.Laughter.Any(r => r.End > c.Start && r.Start < c.End)) why.Add("сміх");
+                    if (reactions.Applause.Any(r => r.End > c.Start && r.Start < c.End)) why.Add("оплески");
+                }
+                if (hasHeat && c.ScoreViews >= 75) why.Add("пік переглядів");
+                if (c.ScoreEnergy >= 75) why.Add("сплеск гучності");
+                if (c.ScoreHook >= 80) why.Add("сильний початок");
+                if (hasWords && c.ScoreTempo >= 80) why.Add("щільна мова");
+                c.Reason = string.Join(", ", why);
             }
             for (int i = 0; i < chosen.Count; i++)
             {

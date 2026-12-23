@@ -98,6 +98,7 @@ namespace ViralForge
         public string SourceFile { get; set; }           // з якого файлу різали (для ефірів — частина запису, в економному режимі — шматок відео)
         public double SourceOffset { get; set; }         // з якої секунди оригіналу починається SourceFile
         public double SourceEnd { get; set; }            // до якої секунди оригіналу він тягнеться (0 — до кінця)
+        public string Reason { get; set; }               // чому цей момент обрано (сміх, пік переглядів…)
         public string EditedText { get; set; }           // субтитри, виправлені вручну (слова через пробіл)
 
         public object MemberwiseCopy() { return MemberwiseClone(); }     // чекає на публікацію (вичерпано денний ліміт YouTube)

@@ -21,6 +21,7 @@ namespace ViralForge
         public double Duration;
         public List<string> Tags = new List<string>();
         public List<HeatPoint> Heatmap = new List<HeatPoint>();
+        public string Thumbnail;                                  // обкладинка з сайту (Twitch, TikTok, VK…)
         public string CaptionUrl;
         public string CaptionLang;
         public bool CaptionAuto;
@@ -77,6 +78,7 @@ namespace ViralForge
                 info.Heatmap.Add(hp);
             }
             info.Raw = o;
+            info.Thumbnail = Json.Str(o, "thumbnail");
             info.IsLive = (Json.Get(o, "is_live") is bool && (bool)Json.Get(o, "is_live")) || Json.Str(o, "live_status") == "is_live";
             PickCaptions(o, info, null, null);
             return info;

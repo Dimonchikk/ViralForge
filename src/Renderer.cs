@@ -51,11 +51,15 @@ namespace ViralForge
         static int Even(double v) { return Math.Max(2, (int)Math.Round(v / 2) * 2); }
 
         /// <summary>Кадр під потрібний формат: вирізаємо за обличчям (або по центру), а якщо не можна — ціле відео на розмитому фоні.</summary>
-        static string CropFilter(Size src, Size outSz, double faceX, string facePath = null)
+        static string CropFilter(Size src, Size outSz, double faceX, string facePath = null, double zoom = 1)
         {
             int W = outSz.Width, H = outSz.Height;
             string scale = ",scale=" + W + ":" + H + ",setsar=1";
-            int cropW = Even(src.Height * (double)W / H);
+            // наближення (з ViralCut2): менший шматок кадру того ж співвідношення, по вертикалі — по центру
+            zoom = Math.Max(1, Math.Min(2.5, zoom));
+            int cropHz = Even(src.Height / zoom);
+            int yOff = Even((src.Height - cropHz) / 2.0);
+            int cropW = Even(cropHz * (double)W / H);
             if (cropW <= src.Width && !string.IsNullOrEmpty(facePath))
             {
                 // кадр рухається за обличчям: кусково-лінійна траєкторія x(t)
@@ -77,7 +81,7 @@ namespace ViralForge
                         string seg = Math.Abs(x1 - x0) < 0.5 ? Num(x0) : Num(x0) + "+" + Num(x1 - x0) + "*(t-" + Num(t0) + ")/" + Num(Math.Max(0.01, t1 - t0));
                         expr = "if(lt(t," + Num(t1) + ")," + seg + "," + expr + ")";
                     }
-                    return "crop=" + cropW + ":" + src.Height + ":x='" + expr + "':y=0" + scale;
+                    return "crop=" + cropW + ":" + cropHz + ":x='" + expr + "':y=" + yOff + scale;
                 }
             }
             if (cropW <= src.Width)
@@ -85,7 +89,7 @@ namespace ViralForge
                 double cx = faceX >= 0 ? faceX : 0.5;
                 int x = (int)Math.Round(cx * src.Width - cropW / 2.0);
                 x = Math.Max(0, Math.Min(src.Width - cropW, x));
-                return "crop=" + cropW + ":" + src.Height + ":" + x + ":0" + scale;
+                return "crop=" + cropW + ":" + cropHz + ":" + x + ":" + yOff + scale;
             }
             // відео вужче за потрібний формат (вертикальне → квадрат): ріжемо по висоті, якщо втрачаємо не більше половини
             int cropH = Even(src.Width * (double)H / W);
@@ -301,7 +305,7 @@ namespace ViralForge
             string frame;
             if (recipe.Layout == "stream" && cam.Width > 0 && StreamFits(o)) frame = StreamFilter(src, o, cam);
             else if (recipe.Layout == "fit") frame = FitFilter(mainSize);
-            else frame = CropFilter(src, mainSize, clip.FaceX, recipe.TrackFace ? clip.FacePath : null);
+            else frame = CropFilter(src, mainSize, clip.FaceX, recipe.TrackFace ? clip.FacePath : null, clip.Zoom > 0 ? clip.Zoom : 1);
             if (recipe.ColorBoost) frame += ",eq=contrast=1.07:saturation=1.2:brightness=0.015:gamma=0.98,unsharp=5:5:0.45:5:5:0";
 
             // входи: 0 — відео, далі друге відео, логотип, музика
@@ -472,7 +476,7 @@ namespace ViralForge
             string vf;
             if (recipe != null && recipe.Layout == "stream" && cam.Width > 0 && StreamFits(o)) vf = StreamFilter(src, o, cam);
             else if (recipe != null && recipe.Layout == "fit") vf = FitFilter(o);
-            else vf = CropFilter(src, o, clip.FaceX);
+            else vf = CropFilter(src, o, clip.FaceX, null, clip.Zoom > 0 ? clip.Zoom : 1);
             var args = "-y -v error -ss " + F(clip.Start + atSecond) + " -i " + Tools.Q(video) +
                        " -frames:v 1 -filter_complex \"" + vf + "\" -q:v 2 " + Tools.Q(raw);
             var r = await Tools.RunAsync(Tools.FFmpeg, args, null, null, ct);

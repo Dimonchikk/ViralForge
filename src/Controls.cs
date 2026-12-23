@@ -771,7 +771,7 @@ namespace ViralForge
             var it = Items[i];
             int topCount = Items.Count(x => !x.Bottom);
             int y;
-            if (!it.Bottom) y = Top0 + i * (ItemH + 4);
+            if (!it.Bottom) y = Top0 + Items.Take(i).Count(x => !x.Bottom) * (ItemH + 4);   // нижні пункти не займають місця вгорі
             else
             {
                 int bi = Items.Where(x => x.Bottom).ToList().IndexOf(it);
@@ -1379,10 +1379,12 @@ namespace ViralForge
     {
         readonly TextBox fromBox = new TextBox(), toBox = new TextBox();
         public double From, To;
+        readonly double minLen;
 
-        public RangeDialog(double from, double to, Font font)
+        public RangeDialog(double from, double to, Font font, string title = null, string hint = null, double minLen = 15)
         {
-            Text = "Відрізок відео";
+            Text = title ?? "Відрізок відео";
+            this.minLen = minLen;
             Font = font;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
@@ -1400,7 +1402,7 @@ namespace ViralForge
             var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(22, 18, 22, 14) };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            t.Controls.Add(new Label { Text = "Шукати моменти лише в цьому відрізку. Формат — хв:сек або год:хв:сек. Порожнє поле — від початку / до кінця.", AutoSize = true, MaximumSize = new Size(400, 0), ForeColor = Theme.Secondary, Margin = new Padding(3, 0, 3, 12) }, 0, 0);
+            t.Controls.Add(new Label { Text = hint ?? "Шукати моменти лише в цьому відрізку. Формат — хв:сек або год:хв:сек. Порожнє поле — від початку / до кінця.", AutoSize = true, MaximumSize = new Size(400, 0), ForeColor = Theme.Secondary, Margin = new Padding(3, 0, 3, 12) }, 0, 0);
             t.SetColumnSpan(t.GetControlFromPosition(0, 0), 2);
             t.Controls.Add(new Label { Text = "Від", AutoSize = true, ForeColor = Theme.Secondary }, 0, 1);
             t.Controls.Add(new Label { Text = "До", AutoSize = true, ForeColor = Theme.Secondary }, 1, 1);
@@ -1445,7 +1447,7 @@ namespace ViralForge
         {
             double a = ParseTime(fromBox.Text), b = ParseTime(toBox.Text);
             if (a < 0 || b < 0) { MessageBox.Show(this, "Не вдалося розібрати час. Приклад: 1:30 або 1:02:15.", "ViralForge"); return false; }
-            if (b > 0 && b - a < 15) { MessageBox.Show(this, "Відрізок має бути довшим за 15 секунд.", "ViralForge"); return false; }
+            if (b > 0 && b - a < minLen) { MessageBox.Show(this, "Відрізок має бути довшим за " + minLen + " секунд.", "ViralForge"); return false; }
             From = a; To = b;
             return true;
         }

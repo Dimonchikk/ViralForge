@@ -137,6 +137,7 @@ namespace ViralForge
                 job.SourceChannel = info.Channel;
                 job.SourceTags = info.Tags;
                 job.SourceDuration = info.Duration;
+                job.ThumbUrl = info.Thumbnail;
                 log("Відео: " + info.Title + " (" + TimeSpan.FromSeconds(info.Duration).ToString(@"h\:mm\:ss") + ")" +
                     (info.Heatmap.Count > 0 ? ", є графік «найчастіше переглядають»" : ", графіка переглядів немає"));
                 work = Downloader.WorkDir(info.Id);
@@ -331,14 +332,15 @@ namespace ViralForge
             var recipe = RecipeOf(job);
             if (clip.SourceOffset <= 0) clip.SourceFile = video;
             var cam = recipe.Layout == "stream" ? CamOf(job) : Rectangle.Empty;
-            bool track = recipe.TrackFace && recipe.Layout != "fit" && cam.Width == 0 && settings.FaceFraming && FaceFrame.Available;
+            bool track = clip.ManualX <= 0 && recipe.TrackFace && recipe.Layout != "fit" && cam.Width == 0 && settings.FaceFraming && FaceFrame.Available;
             // для руху кадру за обличчям — кадр щосекунди (щопівсекунди на коротких кліпах)
             double step = track ? Math.Max(0.5, clip.Duration / 60) : Math.Max(1, clip.Duration / 30);
             var framesDir = Path.Combine(work, "frames_" + clip.Index);
             var frames = await Renderer.ExtractFramesAsync(video, clip.Start, clip.Duration, framesDir, ct, step);
             clip.FaceX = -1;
             clip.FacePath = null;
-            if (settings.FaceFraming && FaceFrame.Available && cam.Width == 0)
+            if (clip.ManualX > 0) clip.FaceX = Math.Max(0, Math.Min(1, clip.ManualX));   // кадр виставлено вручну
+            else if (settings.FaceFraming && FaceFrame.Available && cam.Width == 0)
             {
                 try
                 {
@@ -382,9 +384,9 @@ namespace ViralForge
             await PrepareEncoderAsync(ct);
             var work = Downloader.WorkDir(job.VideoId);
             // економний режим: межі вийшли за завантажений шматок — докачуємо новий
-            if (clip.SourceOffset > 0 || clip.SourceEnd > 0)
+            if (clip.SourceOffset != 0 || clip.SourceEnd != 0)
             {
-                if (!File.Exists(clip.SourceFile ?? "") || clip.Start < clip.SourceOffset || (clip.SourceEnd > 0 && clip.End > clip.SourceEnd))
+                if (clip.SourceOffset < 0 || !File.Exists(clip.SourceFile ?? "") || clip.Start < clip.SourceOffset || (clip.SourceEnd > 0 && clip.End > clip.SourceEnd))
                     await FetchSectionAsync(job, job.Url, clip, work, ct);
             }
             var video = !string.IsNullOrEmpty(clip.SourceFile) && File.Exists(clip.SourceFile) ? clip.SourceFile : Path.Combine(work, "source.mp4");

@@ -28,7 +28,26 @@ namespace ViralForge
         {
             if (job.ThumbPath != null && File.Exists(job.ThumbPath)) return;
             if (job.IsLocal()) return;
-            var id = job.VideoId ?? YouTubeId(job.Url);
+            var yt = YouTubeId(job.Url);
+            if (yt == null && !string.IsNullOrEmpty(job.ThumbUrl) && job.VideoId != null)
+            {
+                // Twitch, TikTok, VK…: обкладинка за посиланням з yt-dlp; webp та інше переганяємо в jpg через FFmpeg
+                var p2 = Path.Combine(Dir, Regex.Replace(job.VideoId, @"[^\w\-]", "_") + ".jpg");
+                if (!File.Exists(p2))
+                {
+                    try
+                    {
+                        var tmp = p2 + ".src";
+                        await Net.DownloadFileAsync(job.ThumbUrl, tmp, null, ct);
+                        await Tools.RunAsync(Tools.FFmpeg, "-y -v error -i " + Tools.Q(tmp) + " -frames:v 1 -vf scale=640:-2 -q:v 3 " + Tools.Q(p2), Dir, null, ct);
+                        try { File.Delete(tmp); } catch { }
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { }
+                }
+                if (File.Exists(p2)) { job.ThumbPath = p2; return; }
+            }
+            var id = job.VideoId ?? yt;
             if (id == null) return;
             var path = Path.Combine(Dir, Regex.Replace(id, @"[^\w\-]", "_") + ".jpg");
             if (!File.Exists(path))

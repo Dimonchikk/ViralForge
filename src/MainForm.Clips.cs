@@ -18,6 +18,9 @@ namespace ViralForge
         CoverView coverBox;
         ScorePanel scorePanel;
         TextBox titleBox, descBox, tagsBox, subsBox;
+        Dropdown frameDd, zoomDd;
+        static readonly string[][] FramePositions = { new[] { "Кадр: авто", "0" }, new[] { "ліворуч", "0.2" }, new[] { "трохи ліворуч", "0.35" }, new[] { "по центру", "0.5" }, new[] { "трохи праворуч", "0.65" }, new[] { "праворуч", "0.8" } };
+        static readonly string[][] Zooms = { new[] { "Без наближення", "1" }, new[] { "Наближення 115%", "1.15" }, new[] { "130%", "1.3" }, new[] { "150%", "1.5" }, new[] { "180%", "1.8" } };
         Stepper startNum, endNum;
         Dropdown publishChannelCombo, projectFilter, sortDd, clipStyleDd;
         Label clipInfo, slotInfo, clipsHeadTitle;
@@ -84,6 +87,8 @@ namespace ViralForge
             startNum = new Stepper(112) { DecimalPlaces = 1, Increment = 0.5M, Maximum = 100000 };
             endNum = new Stepper(112) { DecimalPlaces = 1, Increment = 0.5M, Maximum = 100000 };
             clipStyleDd = Dd("Субтитри", SubtitleStyles.All.Select(st => (object)st.Name).ToArray());
+            frameDd = Dd(null, FramePositions.Select(x => (object)x[0]).ToArray());
+            zoomDd = Dd(null, Zooms.Select(x => (object)x[0]).ToArray());
             clipStyleDd.ItemImage = o => StylePreview.Get(SubtitleStyles.Get(o as string), (int)(120 * Theme.Dpi), (int)(44 * Theme.Dpi));
             publishOneBtn = Btn("Опублікувати", (s, e) => PublishOne(), ButtonKind.Accent, Glyphs.Upload);
 
@@ -100,6 +105,7 @@ namespace ViralForge
                 Caption("Текст субтитрів — виправте ім’я чи слово й натисніть «Перерендерити»"), 0, new Field(subsBox, 70, null), 0,
                 Caption("Межі й стиль — зміни застосуються після «Перерендерити»"), 0,
                 Row(Lbl("від"), startNum, Lbl("до"), endNum), 0,
+                Row(frameDd, zoomDd), 0,
                 Row(clipStyleDd, Btn("Перерендерити", (s, e) => RerenderClip(), ButtonKind.Secondary, Glyphs.Refresh)), 0,
                 new Panel { Height = 1 }, 100);
             editCard = CardOf(editor);
@@ -112,6 +118,7 @@ namespace ViralForge
             slotInfo = new Label { AutoSize = true, ForeColor = Theme.Secondary, Margin = new Padding(8, 3, 3, 3) };
             clipsHeadTitle = Section2("Кліпи");
             var bar = Header2(Row(clipsHeadTitle, projectFilter, sortDd,
+                    Btn("Додати кліп", (s, e) => AddManualClip(), ButtonKind.Plain, Glyphs.Add),
                     Btn("Позначити всі", (s, e) => CheckAll(true), ButtonKind.Plain, Glyphs.Check),
                     Btn("Зняти", (s, e) => CheckAll(false), ButtonKind.Plain)),
                 slotInfo, publishChannelCombo, publishBtn);
@@ -313,6 +320,8 @@ namespace ViralForge
                 startNum.Value = (decimal)Math.Round(c.Start, 1);
                 endNum.Value = (decimal)Math.Round(c.End, 1);
                 clipStyleDd.SelectedItem = SubtitleStyles.Get(c.StyleName ?? t.Item1.StyleName ?? settings.SubtitleStyle).Name;
+                frameDd.SelectedIndex = c.ManualX <= 0 ? 0 : Math.Max(0, Array.IndexOf(FramePositions, FramePositions.Skip(1).OrderBy(x => Math.Abs(double.Parse(x[1], System.Globalization.CultureInfo.InvariantCulture) - c.ManualX)).First()));
+                zoomDd.SelectedIndex = Math.Max(0, Array.IndexOf(Zooms, Zooms.OrderBy(x => Math.Abs(double.Parse(x[1], System.Globalization.CultureInfo.InvariantCulture) - (c.Zoom > 0 ? c.Zoom : 1))).First()));
                 scorePanel.Set(VirOf(c),
                     new KeyValuePair<string, int>("Гачок", c.ScoreHook),
                     new KeyValuePair<string, int>("Перегляди", c.ScoreViews),
@@ -339,6 +348,37 @@ namespace ViralForge
             c.Tags = Metadata.CleanTags(tagsBox.Text);
             AppSettings.SaveJobs(jobs);
             clipGrid.Invalidate();
+        }
+
+        /// <summary>Свій кліп з будь-якого місця відео (з ViralCut2): від і до вручну.</summary>
+        async void AddManualClip()
+        {
+            var sel = SelectedClip();
+            var job = sel != null ? sel.Item1 : (projectFilter.SelectedItem is ComboItem ? ((ComboItem)projectFilter.SelectedItem).Value as Job : null) ?? jobs.LastOrDefault(j => j.Clips.Count > 0);
+            if (job == null) { MessageBox.Show("Спершу наріжте хоча б одне відео.", "ViralForge"); return; }
+            if (running) { MessageBox.Show("Зачекайте, поки закінчиться обробка черги.", "ViralForge"); return; }
+            double a, b;
+            using (var d = new RangeDialog(0, 30, Font, "Новий кліп — " + job.DisplayName,
+                "Звідки й докуди вирізати кліп. Формат — хв:сек або год:хв:сек, наприклад 12:05 і 12:48.", 3))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                a = d.From; b = d.To;
+            }
+            if (b - a < 3) { MessageBox.Show("Кліп має бути довшим за 3 секунди.", "ViralForge"); return; }
+            var clip = new ClipItem { Index = job.Clips.Count == 0 ? 1 : job.Clips.Max(c => c.Index) + 1, Start = a, End = b, Score = 0.5, Virality = 75, Reason = "доданий вручну" };
+            // в економному режимі шматок відео буде докачано
+            var donor = job.Clips.FirstOrDefault(c => c.SourceOffset > 0 || c.SourceEnd > 0);
+            if (donor != null) { clip.SourceOffset = -1; clip.SourceEnd = -1; }
+            job.Clips.Add(clip);
+            running = true;
+            UpdateNav();
+            try
+            {
+                await pipeline.RerenderAsync(job, clip, CancellationToken.None);
+                Log("Додано кліп " + clip.Index + " (" + T(a) + "–" + T(b) + ")");
+            }
+            catch (Exception ex) { clip.Status = "Помилка: " + ex.Message; Log("Новий кліп: " + ex.Message); }
+            finally { running = false; AppSettings.SaveJobs(jobs); RefreshClips(); UpdateNav(); }
         }
 
         void CopyCaption()
@@ -425,6 +465,8 @@ namespace ViralForge
             bool timeChanged = Math.Abs(c.Start - s) > 0.05 || Math.Abs(c.End - e) > 0.05;
             c.Start = s; c.End = e;
             c.StyleName = clipStyleDd.SelectedItem as string;
+            c.ManualX = double.Parse(FramePositions[Math.Max(0, frameDd.SelectedIndex)][1], System.Globalization.CultureInfo.InvariantCulture);
+            c.Zoom = double.Parse(Zooms[Math.Max(0, zoomDd.SelectedIndex)][1], System.Globalization.CultureInfo.InvariantCulture);
             var typed = Regex.Replace(subsBox.Text ?? "", @"\s+", " ").Trim();
             var orig = Regex.Replace(c.Text ?? "", @"\s+", " ").Trim();
             if (timeChanged) c.EditedText = null;                       // нові межі — нові слова

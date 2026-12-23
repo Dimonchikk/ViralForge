@@ -99,6 +99,8 @@ namespace ViralForge
         public double SourceOffset { get; set; }         // з якої секунди оригіналу починається SourceFile
         public double SourceEnd { get; set; }            // до якої секунди оригіналу він тягнеться (0 — до кінця)
         public string Reason { get; set; }               // чому цей момент обрано (сміх, пік переглядів…)
+        public double ManualX { get; set; }              // кадр вручну (з ViralCut2): центр 0..1, 0 — автоматично
+        public double Zoom { get; set; }                 // наближення кадру 1–2.5 (0 — без наближення)
         public string EditedText { get; set; }           // субтитри, виправлені вручну (слова через пробіл)
 
         public object MemberwiseCopy() { return MemberwiseClone(); }     // чекає на публікацію (вичерпано денний ліміт YouTube)
@@ -201,6 +203,7 @@ namespace ViralForge
         public int MinLen { get; set; }
         public int MaxLen { get; set; }
         public string ThumbPath { get; set; }
+        public string ThumbUrl { get; set; }          // обкладинка з сайту для не-YouTube посилань
         public string CaptionFile { get; set; }
         public Recipe Recipe { get; set; }
         public DateTime AddedUtc { get; set; }

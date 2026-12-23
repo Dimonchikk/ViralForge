@@ -96,6 +96,17 @@ namespace ViralForge
             return t;
         }
 
+        TableLayoutPanel advPanel;
+        AButton advToggle;
+
+        void SyncAdvanced()
+        {
+            advPanel.Visible = settings.ShowAdvanced;
+            advToggle.Text = settings.ShowAdvanced ? "Сховати додаткові налаштування" : "Більше налаштувань: звук, музика, картинка, логотип";
+            advToggle.Glyph = settings.ShowAdvanced ? Glyphs.Collapse : Glyphs.Expand;
+            advToggle.Invalidate();
+        }
+
         static Label Group(string text)
         {
             return new Label { Text = text, AutoSize = true, Font = Theme.Semi(9.5F), ForeColor = Theme.Tertiary, Margin = new Padding(2, 18, 3, 4) };
@@ -154,7 +165,7 @@ namespace ViralForge
             rangeBlock = Stack(rangeHead, 0, rangeBar, 0, times, 0);
             ((TableLayoutPanel)rangeBlock).AutoSize = true;
             var right = Stack(rangeBlock, 0,
-                Hint("Моменти шукаються лише у вибраному відрізку — зручно для довгих стрімів і подкастів. Зелена крива — графік «найчастіше переглядають»."), 0,
+                Hint("Моменти шукаються лише у вибраному відрізку — зручно для довгих стрімів і подкастів. Крива — графік «найчастіше переглядають»."), 0,
                 Row(layoutDd, srtBtn, srcSrt), 0);
             right.AutoSize = true;
 
@@ -294,15 +305,7 @@ namespace ViralForge
             autoPublishCheck.CheckedChanged += (s, e) => UpdateSummary();
             channelCombo.SelectedIndexChanged += (s, e) => UpdateSummary();
 
-            var recipeCard = CardOf(Stack(
-                Group("ГОЛОВНЕ"), 0,
-                SettingRow(Glyphs.Captions, "Субтитри", "Великі слова по 2–4 з підсвіткою того, що звучить, і ключових слів", captionsToggle), 0,
-                styleGallery, 0,
-                SettingRow(Glyphs.Captions, "Шрифт субтитрів", "29 шрифтів з кирилицею — завантажується лише вибраний", fontDd), 0,
-                SettingRow(Glyphs.Captions, "Положення і розмір", "Внизу, по центру чи вгорі кадру — і наскільки великі слова", subPosDd, subSizeDd), 0,
-                SettingRow(Glyphs.Link, "Переклад субтитрів", "Автопереклад YouTube — без ключів і без моделей", translateDd), 0,
-                SettingRow(Glyphs.Sparkle, "Заголовок-гачок", "Перше речення фрагмента великим текстом у перші 3 секунди", hookToggle), 0,
-                hookGallery, 0,
+            advPanel = Stack(
                 Group("ЗВУК"), 0,
                 SettingRow(Glyphs.Refresh, "Чистий звук", "Прибирає гул і шум, вирівнює гучність до стандарту шортсів (−14 LUFS)", audioToggle), 0,
                 SettingRow(Glyphs.Play, "Фонова музика", "5 вбудованих треків або свій файл. Музика сама тихшає, коли говорять", musicDd), 0,
@@ -317,7 +320,30 @@ namespace ViralForge
                 SettingRow(Glyphs.Play, "Плавний початок і кінець", "Коротке з’явлення й згасання картинки та звуку", fadeToggle), 0,
                 Group("БРЕНД"), 0,
                 SettingRow(Glyphs.Settings, "Логотип", "PNG з прозорістю — з’явиться в кутку кожного кліпу",
-                    logoInfo, logoPosDd, logoScaleDd, Btn("Вибрати…", (s, e) => PickLogo(), ButtonKind.Secondary), Btn("", (s, e) => { recipe.LogoPath = null; ShowLogo(); }, ButtonKind.Plain, Glyphs.Delete)), 0,
+                    logoInfo, logoPosDd, logoScaleDd, Btn("Вибрати…", (s, e) => PickLogo(), ButtonKind.Secondary), Btn("", (s, e) => { recipe.LogoPath = null; ShowLogo(); }, ButtonKind.Plain, Glyphs.Delete)), 0);
+            advPanel.AutoSize = true;
+            advPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            advPanel.Visible = settings.ShowAdvanced;
+            advToggle = Btn("", (s2, e2) =>
+            {
+                settings.ShowAdvanced = !settings.ShowAdvanced;
+                SyncAdvanced();
+                try { settings.Save(); } catch { }
+            }, ButtonKind.Secondary);
+            advToggle.Margin = new Padding(0, 14, 0, 6);
+            SyncAdvanced();
+
+            var recipeCard = CardOf(Stack(
+                Group("ГОЛОВНЕ"), 0,
+                SettingRow(Glyphs.Captions, "Субтитри", "Великі слова по 2–4 з підсвіткою того, що звучить, і ключових слів", captionsToggle), 0,
+                styleGallery, 0,
+                SettingRow(Glyphs.Captions, "Шрифт субтитрів", "29 шрифтів з кирилицею — завантажується лише вибраний", fontDd), 0,
+                SettingRow(Glyphs.Captions, "Положення і розмір", "Внизу, по центру чи вгорі кадру — і наскільки великі слова", subPosDd, subSizeDd), 0,
+                SettingRow(Glyphs.Link, "Переклад субтитрів", "Автопереклад YouTube — без ключів і без моделей", translateDd), 0,
+                SettingRow(Glyphs.Sparkle, "Заголовок-гачок", "Перше речення фрагмента великим текстом у перші 3 секунди", hookToggle), 0,
+                hookGallery, 0,
+                advToggle, 0,
+                advPanel, 0,
                 Group("ПУБЛІКАЦІЯ"), 0,
                 SettingRow(Glyphs.Upload, "Канал YouTube", "Куди викладати кліпи. Час — найкращий для каналу", channelCombo), 0,
                 SettingRow(Glyphs.Clock, "Публікувати одразу", "Без перегляду: кліпи з найвищою оцінкою підуть у розклад автоматично", autoPublishCheck), 0));
@@ -424,6 +450,7 @@ namespace ViralForge
         {
             bool need = recipe.Layout == "dual" || recipe.Layout == "pip";
             secondRow.Visible = need;
+            if (need && advPanel != null && !advPanel.Visible) { settings.ShowAdvanced = true; SyncAdvanced(); }
             secondInfo.Text = string.IsNullOrEmpty(recipe.SecondVideo) ? "не вибрано" : Path.GetFileName(recipe.SecondVideo);
         }
 

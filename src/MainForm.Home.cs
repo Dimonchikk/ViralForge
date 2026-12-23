@@ -33,8 +33,10 @@ namespace ViralForge
 
             urlBox = new TextBox { Multiline = true, Font = Theme.F(11.5F), WordWrap = false };
             urlBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter && !e.Shift) { e.SuppressKeyPress = true; GetClips(); } };
-            urlField = new Field(urlBox, 26, "Вставте посилання на YouTube — можна кілька, кожне з нового рядка") { Glyph = Glyphs.Link, PadFactor = 1.6f };
+            urlField = new Field(urlBox, 26, "Вставте посилання: YouTube, Twitch, TikTok… (можна кілька)") { Glyph = Glyphs.Link, PadFactor = 1.6f };
             urlField.UpdatePadding();
+            clipHint = new Label { Text = "📋  Підхопив посилання з буфера обміну — натисніть Enter, щоб нарізати", AutoSize = true, Visible = false, ForeColor = Theme.Accent, Font = Theme.F(9F), Margin = new Padding(6, 6, 3, 0) };
+            urlBox.TextChanged += (s, e) => { if (clipHint.Visible && urlBox.Text.Trim() != lastClipSuggest) clipHint.Visible = false; };
             getClipsBtn = Btn("Отримати кліпи в 1 клік", (s, e) => GetClips(), ButtonKind.Primary);
             getClipsBtn.HeightFactor = 2.6f;
             getClipsBtn.Margin = new Padding(10, 3, 3, 6);
@@ -48,6 +50,9 @@ namespace ViralForge
             linkPane = new Panel { AutoSize = true, Margin = new Padding(0) };
             inputRow.Dock = DockStyle.Top;
             linkPane.Controls.Add(inputRow);
+            clipHint.Dock = DockStyle.Top;
+            linkPane.Controls.Add(clipHint);
+            clipHint.BringToFront();
 
             var pick = Btn("Вибрати відео на комп’ютері…", (s, e) => PickFiles(), ButtonKind.Primary, Glyphs.Upload);
             pick.HeightFactor = 2.6f;
@@ -76,8 +81,9 @@ namespace ViralForge
             {
                 var b = Btn(text, null, ButtonKind.Chip, glyph);
                 b.Checked = get(settings.Recipe);
-                b.Click += (s, e) => { b.Checked = !b.Checked; set(settings.Recipe, b.Checked); b.Invalidate(); try { settings.Save(); } catch { } };
+                b.Click += (s, e) => { b.Checked = !b.Checked; set(settings.Recipe, b.Checked); b.Invalidate(); settings.Preset = null; SyncPresets(); try { settings.Save(); } catch { } };
                 chips.Controls.Add(b);
+                chipBinds.Add(Tuple.Create(b, get));
             };
             chip("Субтитри", Glyphs.Captions, r => r.Captions, (r, v) => r.Captions = v);
             chip("Без пауз", Glyphs.Clock, r => r.CutPauses, (r, v) => r.CutPauses = v);
@@ -90,6 +96,34 @@ namespace ViralForge
             chip("Ціле відео на розмитому фоні", Glyphs.Video, r => r.Layout == "fit", (r, v) => r.Layout = v ? "fit" : "crop");
             chip("Плавні переходи", Glyphs.Play, r => r.Fades, (r, v) => r.Fades = v);
             homeChips = chips;
+            chips.Visible = settings.ShowChips;
+
+            // --- готові стилі під тип відео ---
+            presetRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 16, 0, 0), Anchor = AnchorStyles.None };
+            presetRow.Controls.Add(new Label { Text = "Що за відео?", AutoSize = true, ForeColor = Theme.Secondary, Font = Theme.Semi(9.5F), Anchor = AnchorStyles.Left, Margin = new Padding(0, 9, 8, 3) });
+            foreach (var p in Presets.All)
+            {
+                var pr = p;
+                var b = Btn(p.Name, null, ButtonKind.Chip, p.Glyph);
+                b.Tag = p.Id;
+                b.Click += (s, e) => ApplyPreset(pr);
+                tips.SetToolTip(b, p.Hint);
+                presetRow.Controls.Add(b);
+            }
+            var more = Btn(settings.ShowChips ? "Сховати деталі" : "Тонке налаштування", null, ButtonKind.Plain, settings.ShowChips ? Glyphs.Collapse : Glyphs.Expand);
+            more.Click += (s, e) =>
+            {
+                settings.ShowChips = !settings.ShowChips;
+                chips.Visible = settings.ShowChips;
+                more.Text = settings.ShowChips ? "Сховати деталі" : "Тонке налаштування";
+                more.Glyph = settings.ShowChips ? Glyphs.Collapse : Glyphs.Expand;
+                more.Invalidate();
+                try { settings.Save(); } catch { }
+            };
+            more.ForeColor = Theme.Secondary;
+            presetRow.Controls.Add(more);
+            presetHint = new Label { AutoSize = true, ForeColor = Theme.Tertiary, Font = Theme.F(9F), Anchor = AnchorStyles.None, Margin = new Padding(0, 6, 0, 0) };
+            SyncPresets();
 
             chip("Музика", Glyphs.Play, r => !string.IsNullOrEmpty(r.MusicPath), (r, v) => r.MusicPath = v ? Music.Key(Music.Builtin[0]) : null);
 
@@ -104,13 +138,15 @@ namespace ViralForge
             };
             sysTimer.Start();
 
-            var heroHost = new TableLayoutPanel { ColumnCount = 3, RowCount = 3, AutoSize = true, Margin = new Padding(0, 6, 0, 26) };
+            var heroHost = new TableLayoutPanel { ColumnCount = 3, RowCount = 5, AutoSize = true, Margin = new Padding(0, 6, 0, 26) };
             heroHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             heroHost.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 820 * Theme.Dpi));
             heroHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             heroHost.Controls.Add(hero, 1, 0);
-            heroHost.Controls.Add(chips, 1, 1);
-            heroHost.Controls.Add(sysLabel, 1, 2);
+            heroHost.Controls.Add(presetRow, 1, 1);
+            heroHost.Controls.Add(presetHint, 1, 2);
+            heroHost.Controls.Add(chips, 1, 3);
+            heroHost.Controls.Add(sysLabel, 1, 4);
             heroHost.Resize += (s, e) =>
             {
                 float w = Math.Max(400, Math.Min(820 * Theme.Dpi, heroHost.Width - 20));
@@ -132,6 +168,7 @@ namespace ViralForge
                 var j = (Job)o;
                 if (b == MouseButtons.Right) { ProjectMenu(j); return; }
                 if (j.Clips.Count > 0) OpenProject(j);
+                else if (j.Error != null && MessageBox.Show(this, j.Error + "\n\nСпробувати ще раз?", "Не вдалося обробити відео", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) RetryJob(j);
             };
             projectsCount = new Label { AutoSize = true, ForeColor = Theme.Tertiary, Margin = new Padding(10, 3, 3, 3) };
             pauseBtn = Btn("Пауза", (s, e) => StartStop(), ButtonKind.Plain, Glyphs.Pause);
@@ -143,8 +180,60 @@ namespace ViralForge
             return new Page(null, null, body);
         }
 
-        FlowLayoutPanel homeChips;
-        Label sysLabel;
+        FlowLayoutPanel homeChips, presetRow;
+        Label sysLabel, presetHint, clipHint;
+        readonly List<Tuple<AButton, Func<Recipe, bool>>> chipBinds = new List<Tuple<AButton, Func<Recipe, bool>>>();
+        readonly ToolTip tips = new ToolTip { InitialDelay = 350, ReshowDelay = 100, AutoPopDelay = 12000 };
+        string lastClipSuggest;
+
+        void ApplyPreset(Presets.P p)
+        {
+            p.Apply(settings.Recipe, settings);
+            settings.Preset = p.Id;
+            try { settings.Save(); } catch { }
+            foreach (var cb in chipBinds) { cb.Item1.Checked = cb.Item2(settings.Recipe); cb.Item1.Invalidate(); }
+            SyncPresets();
+            Log("Стиль «" + p.Name + "»: " + p.Hint + ".");
+        }
+
+        void SyncPresets()
+        {
+            if (presetRow == null) return;
+            foreach (Control c in presetRow.Controls)
+            {
+                var b = c as AButton;
+                if (b == null || !(b.Tag is string)) continue;
+                b.Checked = (string)b.Tag == settings.Preset;
+                b.Invalidate();
+            }
+            var cur = Presets.Find(settings.Preset);
+            if (presetHint != null)
+                presetHint.Text = cur != null ? "✓ " + cur.Hint + ". Усе можна змінити перед створенням." : "Виберіть тип — програма сама налаштує кадр, субтитри, звук і ефекти. Або налаштуйте вручну.";
+        }
+
+        // ---------- посилання з буфера обміну ----------
+
+        static readonly string[] VideoHosts = { "youtu", "twitch.tv", "tiktok.com", "instagram.com", "vk.com", "vkvideo", "x.com/", "twitter.com", "rutube", "kick.com", "facebook.com", "fb.watch", "vimeo.com", "dailymotion" };
+
+        static bool IsVideoUrl(string t)
+        {
+            if (string.IsNullOrEmpty(t) || t.Length > 400 || t.IndexOfAny(new[] { ' ', '\n', '\r' }) >= 0) return false;
+            if (!t.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return false;
+            return VideoHosts.Any(h => t.IndexOf(h, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        void SuggestFromClipboard()
+        {
+            if (currentPage != PHome || fileMode || urlBox == null || urlBox.TextLength > 0) return;
+            string t;
+            try { if (!Clipboard.ContainsText()) return; t = Clipboard.GetText().Trim(); } catch { return; }
+            if (!IsVideoUrl(t) || t == lastClipSuggest || jobs.Any(j => j.Url == t)) return;
+            lastClipSuggest = t;
+            urlBox.Text = t;
+            urlBox.SelectionStart = t.Length;
+            clipHint.Visible = true;
+            urlBox.Focus();
+        }
 
         static Label Section2(string text)
         {
@@ -432,6 +521,7 @@ namespace ViralForge
                         AppSettings.SaveJobs(jobs);
                         RefreshClips();
                         Log("Готово: " + job.SourceTitle + " — " + job.Clips.Count + " кліпів");
+                        Notify(job, "Кліпи готові: " + job.Clips.Count, job.DisplayName + " — натисніть, щоб переглянути");
                         if (job.AutoPublish && job.ChannelId != null)
                         {
                             var ch = settings.FindChannel(job.ChannelId);
@@ -463,10 +553,11 @@ namespace ViralForge
                     }
                     catch (Exception ex)
                     {
-                        job.Error = ex.Message;
+                        job.Error = Errors.Friendly(ex.Message);
                         Log("Помилка: " + ex.Message);
                     }
                     finally { publishing = false; }
+                    if (job.Error != null) Notify(job, "Не вдалося обробити відео", job.Error);
                     UpdateJobRow(job);
                     UpdateClipRows(job);
                     AppSettings.SaveJobs(jobs);

@@ -78,7 +78,7 @@ namespace ViralForge
                 case ButtonKind.Danger:
                     bg = down ? Theme.FillPressed : hover ? Theme.FillHover : Theme.Fill; fg = Theme.Red; break;
                 case ButtonKind.Chip:
-                    bg = down ? Theme.FillPressed : hover ? Theme.Fill : Checked ? Color.FromArgb(30, 36, 24) : Color.Empty;
+                    bg = down ? Theme.FillPressed : hover ? Theme.Fill : Checked ? Theme.AccentSoft : Color.Empty;
                     fg = Checked ? Theme.Accent : Theme.Secondary; border = Checked ? Color.FromArgb(110, Theme.Accent) : Theme.FieldBorder; break;
                 default:
                     bg = down ? Theme.FillPressed : hover ? Theme.FillHover : Theme.Fill; fg = Theme.Text; break;

@@ -32,6 +32,10 @@ namespace ViralForge
         public string WhisperLang { get; set; }      // auto | uk | ru | en …
         public string YouTubeQuality { get; set; }   // 1080 | 720 | 480
         public bool EconomyMode { get; set; }        // довгі відео: качати лише звук і потрібні шматки
+        public bool Welcomed { get; set; }           // майстер першого запуску вже показано
+        public string Preset { get; set; }           // вибраний готовий стиль (Presets.Id) або null — свій
+        public bool ShowChips { get; set; }          // розгорнуте «Тонке налаштування» на головній
+        public bool ShowAdvanced { get; set; }       // усі налаштування на сторінці нового проєкту
         // ШІ-помічник (з ViralCut 1.6) — необов’язковий: без нього працюють вбудовані правила
         public string AiProvider { get; set; }       // rules | ollama | lmstudio | openai | deepseek | custom
         public string AiBase { get; set; }

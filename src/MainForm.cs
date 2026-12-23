@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -128,7 +129,79 @@ namespace ViralForge
             pendingTimer.Tick += (s, e) => RetryPending();
             pendingTimer.Start();
             Shown += (s, e) => RetryPending();
+            Activated += (s, e) => SuggestFromClipboard();
+            Shown += (s, e) =>
+            {
+                SuggestFromClipboard();
+                if (!settings.Welcomed)
+                {
+                    settings.Welcomed = true;
+                    try { settings.Save(); } catch { }
+                    if (jobs.Count == 0) BeginInvoke(new Action(ShowWelcome));
+                }
+            };
+            KeyPreview = true;
+            KeyDown += OnHotKey;
+            tray = new NotifyIcon { Icon = Icon, Text = "ViralForge", Visible = false };
+            tray.BalloonTipClicked += (s, e) => { RestoreWindow(); var j = tray.Tag as Job; if (j != null && j.Clips.Count > 0) OpenProject(j); };
+            tray.Click += (s, e) => RestoreWindow();
+            FormClosed += (s, e) => { tray.Visible = false; tray.Dispose(); };
             FormClosing += OnClosing;
+        }
+
+        NotifyIcon tray;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
+        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+
+        void RestoreWindow()
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        /// <summary>Повідомлення, коли кліпи готові, а вікно згорнуте чи неактивне.</summary>
+        void Notify(Job j, string title, string text)
+        {
+            if (ContainsFocus && WindowState != FormWindowState.Minimized) return;
+            try
+            {
+                tray.Tag = j;
+                tray.Visible = true;
+                tray.ShowBalloonTip(8000, title, text ?? "", ToolTipIcon.Info);
+            }
+            catch { }
+            try
+            {
+                var fi = new FLASHWINFO { hwnd = Handle, dwFlags = 3 | 12, uCount = 5, dwTimeout = 0 };
+                fi.cbSize = (uint)Marshal.SizeOf(fi);
+                FlashWindowEx(ref fi);
+            }
+            catch { }
+        }
+
+        // Ctrl+1…7 — сторінки, Ctrl+O — файл, Ctrl+L — поле посилання, F1 — підказка
+        void OnHotKey(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.F1) { ShowWelcome(); e.Handled = true; return; }
+            if (!e.Control || e.Alt) return;
+            int[] map = { PHome, PClips, PCalendar, PReport, PChannels, PAssistant, PSettings };
+            int n = e.KeyCode - Keys.D1;
+            if (n >= 0 && n < map.Length) { ShowPage(map[n]); e.Handled = e.SuppressKeyPress = true; return; }
+            if (e.KeyCode == Keys.O) { ShowPage(PHome); PickFiles(); e.Handled = e.SuppressKeyPress = true; return; }
+            if (e.KeyCode == Keys.L) { ShowPage(PHome); SetFileMode(false); urlBox.Focus(); urlBox.SelectAll(); e.Handled = e.SuppressKeyPress = true; }
+        }
+
+        void ShowWelcome()
+        {
+            using (var d = new WelcomeDialog(Font, Icon))
+            {
+                d.ShowDialog(this);
+                if (d.Choice == 1) ShowPage(PChannels);
+                else if (d.Choice == 2) { ShowPage(PHome); PickFiles(); }
+                else { ShowPage(PHome); SetFileMode(false); urlBox.Focus(); }
+            }
         }
 
         int currentPage = -1;

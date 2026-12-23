@@ -14,7 +14,7 @@ namespace ViralForge
         static readonly string[] Months = { "Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень" };
         static readonly Color[] ChannelColors =
         {
-            Color.FromArgb(190, 242, 100), Color.FromArgb(96, 165, 250), Color.FromArgb(244, 114, 182),
+            Color.FromArgb(255, 122, 89), Color.FromArgb(96, 165, 250), Color.FromArgb(244, 114, 182),
             Color.FromArgb(251, 191, 36), Color.FromArgb(167, 139, 250), Color.FromArgb(45, 212, 191)
         };
 

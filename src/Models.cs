@@ -95,7 +95,12 @@ namespace ViralForge
         public double OutDuration { get; set; }
         public string FacePath { get; set; }             // траєкторія кадру за обличчям "t:x;…" (null — статичний)
         public string PendingChannelId { get; set; }
-        public string SourceFile { get; set; }           // з якого файлу різали (для ефірів — частина запису)     // чекає на публікацію (вичерпано денний ліміт YouTube)
+        public string SourceFile { get; set; }           // з якого файлу різали (для ефірів — частина запису, в економному режимі — шматок відео)
+        public double SourceOffset { get; set; }         // з якої секунди оригіналу починається SourceFile
+        public double SourceEnd { get; set; }            // до якої секунди оригіналу він тягнеться (0 — до кінця)
+        public string EditedText { get; set; }           // субтитри, виправлені вручну (слова через пробіл)
+
+        public object MemberwiseCopy() { return MemberwiseClone(); }     // чекає на публікацію (вичерпано денний ліміт YouTube)
     }
 
     /// <summary>Набір обробки для проєкту (як «Recipe» в OpusClip). Усе працює без ШІ — FFmpeg і субтитри YouTube.</summary>

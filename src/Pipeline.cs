@@ -26,6 +26,8 @@ namespace ViralForge
         async Task PrepareEncoderAsync(CancellationToken ct)
         {
             Tools.Power = settings.Power;
+            int q;
+            Downloader.Quality = int.TryParse(settings.YouTubeQuality, out q) && q >= 360 ? q : 1080;
             var e = await Encoders.PickAsync(settings.Encoder, ct);
             if (e != encoder) log("Кодування: " + Encoders.Label(e) + (settings.Power < 100 ? ", потужність " + settings.Power + "%" : ""));
             encoder = e;
@@ -79,7 +81,7 @@ namespace ViralForge
             return job.Recipe;
         }
 
-        static string SafeName(string s)
+        public static string SafeName(string s)
         {
             s = Regex.Replace(s ?? "video", "[\\\\/:*?\"<>|\\r\\n\\t]", " ");
             s = Regex.Replace(s, @"\s+", " ").Trim();
@@ -97,6 +99,7 @@ namespace ViralForge
             VideoInfo info;
             List<Word> words;
             string work, video;
+            bool economy = false;
             if (job.IsLocal())
             {
                 Status(job, "Читаю файл", 3);
@@ -174,8 +177,19 @@ namespace ViralForge
                 if (words.Count == 0) log("Субтитрів немає — кліпи будуть без тексту.");
                 else log("Субтитри (" + info.CaptionLang + (info.CaptionAuto ? ", автоматичні" : "") + "): " + words.Count + " слів");
 
-                Status(job, "Завантаження відео", 6);
-                video = await Downloader.DownloadVideoAsync(info, work, p => Status(job, "Завантаження відео " + p + "%", 6 + p * 34 / 100), ct);
+                economy = settings.EconomyMode && info.Duration >= 25 * 60 && RecipeOf(job).Layout != "stream";
+                if (economy)
+                {
+                    // економний режим (з ViralCut): спершу лише звук, а відео — тільки потрібні шматки
+                    log("Економний режим: відео довге (" + TimeSpan.FromSeconds(info.Duration).ToString(@"h\:mm") + ") — качаю лише звук, а відео — тільки для кліпів.");
+                    Status(job, "Завантаження звуку", 6);
+                    video = await Downloader.DownloadAudioAsync(info, work, p => Status(job, "Завантаження звуку " + p + "%", 6 + p * 20 / 100), ct);
+                }
+                else
+                {
+                    Status(job, "Завантаження відео", 6);
+                    video = await Downloader.DownloadVideoAsync(info, work, p => Status(job, "Завантаження відео " + p + "%", 6 + p * 34 / 100), ct);
+                }
             }
 
             // локальне розпізнавання мови (з ViralCut): коли субтитрів немає (Twitch, TikTok, свій файл) або так вибрано
@@ -218,6 +232,21 @@ namespace ViralForge
             job.OutputDir = Path.Combine(settings.OutputFolder, SafeName(info.Title) + " [" + info.Id + "]");
             Directory.CreateDirectory(job.OutputDir);
             job.Clips = clips;
+            if (economy)
+            {
+                for (int i = 0; i < clips.Count; i++)
+                {
+                    int n = i + 1;
+                    double baseP = 46 + i * 54.0 / clips.Count, span = 54.0 / clips.Count;
+                    Status(job, "Кліп " + n + "/" + clips.Count + ": завантажую шматок відео", (int)baseP);
+                    await FetchSectionAsync(job, info.Url, clips[i], work, ct);
+                    await BuildClipAsync(job, clips[i], clips[i].SourceFile, await Renderer.ProbeSizeAsync(clips[i].SourceFile, ct), words, work,
+                        p => Status(job, "Кліп " + n + "/" + clips.Count + ": " + p + "%", (int)(baseP + p * span / 100)), ct);
+                }
+                job.Done = true;
+                Status(job, job.AutoPublish ? "Готово, публікую" : "Готово — перегляньте кліпи", 100);
+                return;
+            }
             var size = await Renderer.ProbeSizeAsync(video, ct);
             if (RecipeOf(job).Layout == "stream")
                 await DetectCamAsync(job, video, size, job.RangeStart, job.RangeEnd > 0 ? job.RangeEnd : info.Duration, work, ct);
@@ -233,17 +262,49 @@ namespace ViralForge
             Status(job, job.AutoPublish ? "Готово, публікую" : "Готово — перегляньте кліпи", 100);
         }
 
+        const double SectionPad = 3;   // запас з кожного боку шматка — щоб можна було трохи посунути межі кліпу
+
+        /// <summary>Економний режим: завантажує шматок відео під кліп (з запасом).</summary>
+        async Task FetchSectionAsync(Job job, string url, ClipItem clip, string work, CancellationToken ct)
+        {
+            double from = Math.Max(0, Math.Floor(clip.Start - SectionPad)), to = Math.Ceiling(clip.End + SectionPad);
+            if (job.SourceDuration > 0) to = Math.Min(to, job.SourceDuration);
+            var info = new VideoInfo { Url = url, Id = job.VideoId };
+            clip.SourceFile = await Downloader.DownloadSectionAsync(info, url, work, from, to, ct);
+            clip.SourceOffset = from;
+            clip.SourceEnd = to;
+        }
+
         public async Task BuildClipAsync(Job job, ClipItem clip, string video, Size size, List<Word> words, string work,
                                          Action<int> progress, CancellationToken ct)
+        {
+            if (clip.SourceOffset > 0 && video == clip.SourceFile)
+            {
+                // шматок відео починається не з нуля: рендеримо копію кліпу в часі шматка і переносимо результат назад
+                double off = clip.SourceOffset;
+                var local = (ClipItem)clip.MemberwiseCopy();
+                local.Start -= off; local.End -= off;
+                var shifted = words.Select(w => new Word(w.Start - off, w.End - off, w.Text)).ToList();
+                await BuildClipCoreAsync(job, local, video, size, shifted, work, progress, ct);
+                foreach (var pi in typeof(ClipItem).GetProperties())
+                    if (pi.CanWrite && pi.Name != "Start" && pi.Name != "End") pi.SetValue(clip, pi.GetValue(local, null), null);
+                return;
+            }
+            await BuildClipCoreAsync(job, clip, video, size, words, work, progress, ct);
+        }
+
+        async Task BuildClipCoreAsync(Job job, ClipItem clip, string video, Size size, List<Word> words, string work,
+                                      Action<int> progress, CancellationToken ct)
         {
             clip.Status = "Рендер";
             changed(job);
             var clipWords = Captions.Slice(words, clip.Start, clip.End);
+            if (!string.IsNullOrWhiteSpace(clip.EditedText)) clipWords = Captions.ApplyEdit(clipWords, clip.EditedText, clip.Start, clip.End);
             clip.Text = Captions.JoinText(clipWords);
             Metadata.Fill(clip, job, settings);
 
             var recipe = RecipeOf(job);
-            clip.SourceFile = video;
+            if (clip.SourceOffset <= 0) clip.SourceFile = video;
             var cam = recipe.Layout == "stream" ? CamOf(job) : Rectangle.Empty;
             bool track = recipe.TrackFace && recipe.Layout != "fit" && cam.Width == 0 && settings.FaceFraming && FaceFrame.Available;
             // для руху кадру за обличчям — кадр щосекунди (щопівсекунди на коротких кліпах)
@@ -295,7 +356,14 @@ namespace ViralForge
             await Tools.EnsureAsync(log, ct);
             await PrepareEncoderAsync(ct);
             var work = Downloader.WorkDir(job.VideoId);
+            // економний режим: межі вийшли за завантажений шматок — докачуємо новий
+            if (clip.SourceOffset > 0 || clip.SourceEnd > 0)
+            {
+                if (!File.Exists(clip.SourceFile ?? "") || clip.Start < clip.SourceOffset || (clip.SourceEnd > 0 && clip.End > clip.SourceEnd))
+                    await FetchSectionAsync(job, job.Url, clip, work, ct);
+            }
             var video = !string.IsNullOrEmpty(clip.SourceFile) && File.Exists(clip.SourceFile) ? clip.SourceFile : Path.Combine(work, "source.mp4");
+            if (!File.Exists(video) && job.IsLocal() && File.Exists(job.Url)) video = job.Url;
             if (!File.Exists(video)) throw new Exception("Вихідне відео видалено з кешу. Додайте посилання знову.");
             List<Word> words = Captions.Load(work) ?? new List<Word>();
             var rcr = RecipeOf(job);

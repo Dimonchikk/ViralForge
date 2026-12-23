@@ -13,6 +13,54 @@ namespace ViralForge
             try { System.IO.File.WriteAllText(System.IO.Path.Combine(work, "words.json"), Json.Serialize(words ?? new List<Word>())); } catch { }
         }
 
+        /// <summary>
+        /// Ручна правка субтитрів (з ViralCut 1.6): той самий текст з виправленими словами.
+        /// Якщо слів стільки ж — беремо старий час кожного слова, інакше рівномірно розкладаємо по часу мови.
+        /// </summary>
+        public static List<Word> ApplyEdit(List<Word> original, string edited, double start, double end)
+        {
+            var tokens = edited.Split(new[] { ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0) return new List<Word>();
+            if (original.Count == tokens.Length)
+                return original.Select((w, i) => new Word(w.Start, w.End, tokens[i])).ToList();
+            double a = original.Count > 0 ? original[0].Start : start, b = original.Count > 0 ? original[original.Count - 1].End : end;
+            if (b - a < 0.5) { a = start; b = end; }
+            // час пропорційний довжині слова — довгі слова звучать довше
+            double total = tokens.Sum(t => t.Length + 2.0), t0 = a;
+            var res = new List<Word>();
+            foreach (var t in tokens)
+            {
+                double d = (b - a) * (t.Length + 2.0) / total;
+                res.Add(new Word(t0, t0 + d * 0.92, t));
+                t0 += d;
+            }
+            return res;
+        }
+
+        /// <summary>SRT для кліпу (з ViralCut 1.6): фрази по 3–7 слів, час — уже з урахуванням вирізаних пауз і швидкості.</summary>
+        public static string ToSrt(List<Word> words)
+        {
+            var sb = new System.Text.StringBuilder();
+            int n = 0, i = 0;
+            while (i < words.Count)
+            {
+                int j = i;
+                while (j + 1 < words.Count && j - i < 6 && words[j + 1].Start - words[j].End < 0.6 && !EndsSentence(words[j].Text)) j++;
+                n++;
+                sb.Append(n).Append("\r\n").Append(SrtTime(words[i].Start)).Append(" --> ").Append(SrtTime(Math.Max(words[j].End, words[i].Start + 0.3))).Append("\r\n");
+                sb.Append(string.Join(" ", words.Skip(i).Take(j - i + 1).Select(w => w.Text))).Append("\r\n\r\n");
+                i = j + 1;
+            }
+            return sb.ToString();
+        }
+
+        static string SrtTime(double t)
+        {
+            if (t < 0) t = 0;
+            var ts = TimeSpan.FromMilliseconds(Math.Round(t * 1000));
+            return ((int)ts.TotalHours).ToString("00") + ":" + ts.Minutes.ToString("00") + ":" + ts.Seconds.ToString("00") + "," + ts.Milliseconds.ToString("000");
+        }
+
         public static List<Word> Load(string work)
         {
             try

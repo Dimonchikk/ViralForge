@@ -134,6 +134,29 @@ namespace ViralForge
             add(proc, "Тест швидкості", Row(Btn("Перевірити кодувальники", (s, e) => RunBench(), ButtonKind.Secondary, Glyphs.Play), benchInfo));
             DetectEncoderInfo();
 
+            // розпізнавання мови і завантаження (з ViralCut 1.6)
+            var asr = group("Розпізнавання мови (Whisper)", "Працює на вашому комп’ютері, без ключів. Потрібне для Twitch, TikTok, своїх файлів і відео без субтитрів. Модель завантажується один раз.");
+            whisperModeDd = Dd(null, WhisperModes.Select(m => (object)m[0]).ToArray());
+            whisperModeDd.SelectedIndex = Math.Max(0, Array.FindIndex(WhisperModes, m => m[1] == settings.WhisperMode));
+            whisperModelDd = Dd(null, Whisper.Models.Select(m => (object)(m.Label + " · " + m.SizeMb + " МБ")).ToArray());
+            whisperModelDd.SelectedIndex = Math.Max(0, Array.FindIndex(Whisper.Models, m => m.Id == settings.WhisperModel));
+            whisperLangDd = Dd(null, Whisper.Languages.Select(m => (object)m[0]).ToArray());
+            whisperLangDd.SelectedIndex = Math.Max(0, Array.FindIndex(Whisper.Languages, m => m[1] == settings.WhisperLang));
+            whisperInfo = new Label { AutoSize = true, ForeColor = Theme.Secondary, Margin = new Padding(8, 6, 3, 3), MaximumSize = new Size(520, 0) };
+            add(asr, "Коли розпізнавати", Row(whisperModeDd));
+            add(asr, "Модель", Row(whisperModelDd));
+            add(asr, "Мова", Row(whisperLangDd));
+            add(asr, "Файли", Row(Btn("Завантажити зараз", (s, e) => DownloadWhisper(), ButtonKind.Secondary, Glyphs.Download), whisperInfo));
+            whisperModelDd.SelectedIndexChanged += (s, e) => ShowWhisperState();
+            ShowWhisperState();
+
+            var dl = group("Завантаження відео", null);
+            qualityDd = Dd(null, Qualities.Select(q => (object)q[0]).ToArray());
+            qualityDd.SelectedIndex = Math.Max(0, Array.FindIndex(Qualities, q => q[1] == settings.YouTubeQuality));
+            economyCheck = new Toggle("Економний режим для довгих відео (від 25 хв): качати лише звук і потрібні шматки, а не всі години відео") { Checked = settings.EconomyMode, AutoSize = true, Margin = new Padding(3, 6, 3, 6) };
+            add(dl, "Якість", Row(qualityDd, Lbl("YouTube, Twitch, TikTok, Instagram, VK, X — усе, що вміє yt-dlp")));
+            addWide(dl, economyCheck);
+
             var link = new LinkLabel { Text = "Сторінка програми", AutoSize = true, LinkColor = Theme.Accent, BackColor = Theme.Bg, ActiveLinkColor = Theme.AccentPressed, LinkBehavior = LinkBehavior.HoverUnderline };
             link.LinkClicked += (s, e) => OpenUrl("https://github.com/" + AppVersion.Repo);
             var footer = Row(Btn("Зберегти налаштування", (s, e) => SaveSettings(), ButtonKind.Primary, Glyphs.Save),
@@ -200,6 +223,40 @@ namespace ViralForge
             new[] { "100% — максимум", "100" }, new[] { "75%", "75" }, new[] { "50% — тихо", "50" }, new[] { "25% — фоном", "25" },
         };
 
+        Dropdown whisperModeDd, whisperModelDd, whisperLangDd, qualityDd;
+        Label whisperInfo;
+        Toggle economyCheck;
+        bool whisperLoading;
+        static readonly string[][] WhisperModes =
+        {
+            new[] { "Коли немає субтитрів (рекомендовано)", "auto" },
+            new[] { "Завжди — точніше за автосубтитри YouTube", "always" },
+            new[] { "Ніколи", "off" },
+        };
+        static readonly string[][] Qualities = { new[] { "Full HD 1080p", "1080" }, new[] { "HD 720p", "720" }, new[] { "480p — швидко", "480" } };
+
+        void ShowWhisperState()
+        {
+            if (whisperLoading) return;
+            var id = Whisper.Models[Math.Max(0, whisperModelDd.SelectedIndex)].Id;
+            whisperInfo.Text = Whisper.Installed(id) ? "✓ модель завантажена" : "завантажиться сама при першому розпізнаванні";
+        }
+
+        async void DownloadWhisper()
+        {
+            if (whisperLoading) return;
+            whisperLoading = true;
+            try
+            {
+                var id = Whisper.Models[Math.Max(0, whisperModelDd.SelectedIndex)].Id;
+                await Whisper.EnsureAsync(id, t => whisperInfo.Text = t, CancellationToken.None);
+                whisperLoading = false;
+                ShowWhisperState();
+            }
+            catch (Exception ex) { whisperInfo.Text = "Не вдалося: " + ex.Message; }
+            finally { whisperLoading = false; }
+        }
+
         Label benchInfo;
         bool benching;
 
@@ -253,6 +310,11 @@ namespace ViralForge
             settings.HookTitle = hookCheck.Checked;
             settings.UploadCover = coverCheck.Checked;
             settings.Encoder = encoderDd.SelectedIndex == 1 ? "gpu" : encoderDd.SelectedIndex == 2 ? "cpu" : "auto";
+            settings.WhisperMode = WhisperModes[Math.Max(0, whisperModeDd.SelectedIndex)][1];
+            settings.WhisperModel = Whisper.Models[Math.Max(0, whisperModelDd.SelectedIndex)].Id;
+            settings.WhisperLang = Whisper.Languages[Math.Max(0, whisperLangDd.SelectedIndex)][1];
+            settings.YouTubeQuality = Qualities[Math.Max(0, qualityDd.SelectedIndex)][1];
+            settings.EconomyMode = economyCheck.Checked;
             settings.Power = int.Parse(PowerLevels[Math.Max(0, powerDd.SelectedIndex)][1]);
             Tools.Power = settings.Power;
             try

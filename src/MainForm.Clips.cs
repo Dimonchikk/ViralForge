@@ -1,4 +1,6 @@
 using System;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -15,7 +17,7 @@ namespace ViralForge
         TileView clipGrid;
         CoverView coverBox;
         ScorePanel scorePanel;
-        TextBox titleBox, descBox, tagsBox;
+        TextBox titleBox, descBox, tagsBox, subsBox;
         Stepper startNum, endNum;
         Dropdown publishChannelCombo, projectFilter, sortDd, clipStyleDd;
         Label clipInfo, slotInfo, clipsHeadTitle;
@@ -75,6 +77,8 @@ namespace ViralForge
             descBox = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical };
             DarkScroll(descBox);
             tagsBox = new TextBox();
+            subsBox = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical };
+            DarkScroll(subsBox);
             foreach (var tb in new Control[] { titleBox, descBox, tagsBox })
                 tb.Leave += (s, e) => SaveClipText(false);
             startNum = new Stepper(112) { DecimalPlaces = 1, Increment = 0.5M, Maximum = 100000 };
@@ -87,9 +91,13 @@ namespace ViralForge
                 top, 0,
                 Row(Btn("Дивитися", (s, e) => PlayClip(), ButtonKind.Primary, Glyphs.Play),
                     Btn("", (s, e) => OpenClipFolder(), ButtonKind.Secondary, Glyphs.Folder), publishOneBtn), 0,
+                Row(Btn("Копіювати підпис", (s, e) => CopyCaption(), ButtonKind.Plain, Glyphs.Copy),
+                    Btn("SRT", (s, e) => ShowSrt(), ButtonKind.Plain, Glyphs.Captions),
+                    Btn("ZIP проєкту", (s, e) => ExportZip(), ButtonKind.Plain, Glyphs.Download)), 0,
                 Caption("Назва"), 0, new Field(titleBox, 0, "Назва для YouTube"), 0,
                 Caption("Опис"), 0, new Field(descBox, 58, null), 0,
                 Caption("Теги (через кому)"), 0, new Field(tagsBox, 0, "шортс, відео, …"), 0,
+                Caption("Текст субтитрів — виправте ім’я чи слово й натисніть «Перерендерити»"), 0, new Field(subsBox, 70, null), 0,
                 Caption("Межі й стиль — зміни застосуються після «Перерендерити»"), 0,
                 Row(Lbl("від"), startNum, Lbl("до"), endNum), 0,
                 Row(clipStyleDd, Btn("Перерендерити", (s, e) => RerenderClip(), ButtonKind.Secondary, Glyphs.Refresh)), 0,
@@ -287,7 +295,7 @@ namespace ViralForge
                 editCard.Enabled = t != null;
                 if (t == null)
                 {
-                    titleBox.Text = descBox.Text = tagsBox.Text = clipInfo.Text = "";
+                    titleBox.Text = descBox.Text = tagsBox.Text = subsBox.Text = clipInfo.Text = "";
                     scorePanel.Set(0);
                     return;
                 }
@@ -299,6 +307,7 @@ namespace ViralForge
                 titleBox.Text = c.Title ?? "";
                 descBox.Text = c.Description ?? "";
                 tagsBox.Text = c.Tags ?? "";
+                subsBox.Text = !string.IsNullOrWhiteSpace(c.EditedText) ? c.EditedText : c.Text ?? "";
                 var max = (decimal)Math.Max(t.Item1.SourceDuration, c.End + 1);
                 startNum.Maximum = max; endNum.Maximum = max;
                 startNum.Value = (decimal)Math.Round(c.Start, 1);
@@ -331,6 +340,62 @@ namespace ViralForge
             clipGrid.Invalidate();
         }
 
+        void CopyCaption()
+        {
+            var t = SelectedClip();
+            if (t == null) return;
+            var c = t.Item2;
+            var text = (titleBox.Text ?? "").Trim() + "\r\n\r\n" + (descBox.Text ?? "").Trim();
+            var tags = Metadata.CleanTags(tagsBox.Text);
+            if (!string.IsNullOrEmpty(tags)) text += "\r\n\r\n" + string.Join(" ", tags.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).Select(x => "#" + x.Replace(" ", "")));
+            try { Clipboard.SetText(text.Trim()); Log("Підпис кліпу " + c.Index + " скопійовано."); } catch { }
+        }
+
+        void ShowSrt()
+        {
+            var t = SelectedClip();
+            if (t == null || t.Item2.VideoPath == null) return;
+            var srt = Path.ChangeExtension(t.Item2.VideoPath, ".srt");
+            if (!File.Exists(srt)) { MessageBox.Show("SRT з’явиться після рендеру кліпу (натисніть «Перерендерити»).", "ViralForge"); return; }
+            Process.Start("explorer.exe", "/select," + Tools.Q(srt));
+        }
+
+        /// <summary>Усі готові кліпи проєкту одним архівом (з ViralCut 1.6): відео, обкладинки, SRT і підписи.</summary>
+        void ExportZip()
+        {
+            var t = SelectedClip();
+            if (t == null) return;
+            var job = t.Item1;
+            var ready = job.Clips.Where(c => c.VideoPath != null && File.Exists(c.VideoPath)).ToList();
+            if (ready.Count == 0) return;
+            using (var d = new SaveFileDialog { Title = "Зберегти кліпи архівом", Filter = "ZIP|*.zip", FileName = Pipeline.SafeName(job.DisplayName) + ".zip" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    if (File.Exists(d.FileName)) File.Delete(d.FileName);
+                    using (var z = System.IO.Compression.ZipFile.Open(d.FileName, System.IO.Compression.ZipArchiveMode.Create))
+                    {
+                        var captions = new StringBuilder();
+                        foreach (var c in ready)
+                        {
+                            var nm = "short_" + c.Index.ToString("00");
+                            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, c.VideoPath, nm + ".mp4", System.IO.Compression.CompressionLevel.NoCompression);
+                            if (c.CoverPath != null && File.Exists(c.CoverPath)) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, c.CoverPath, nm + ".jpg");
+                            var srt = Path.ChangeExtension(c.VideoPath, ".srt");
+                            if (File.Exists(srt)) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, srt, nm + ".srt");
+                            captions.Append(nm).Append("\r\n").Append(c.Title).Append("\r\n").Append(c.Description).Append("\r\n").Append(c.Tags).Append("\r\n\r\n");
+                        }
+                        var e = z.CreateEntry("підписи.txt");
+                        using (var w = new StreamWriter(e.Open(), new UTF8Encoding(true))) w.Write(captions.ToString());
+                    }
+                    Log("Архів збережено: " + d.FileName + " (" + ready.Count + " кліпів)");
+                    Process.Start("explorer.exe", "/select," + Tools.Q(d.FileName));
+                }
+                catch (Exception ex) { MessageBox.Show(ex.Message, "ViralForge"); }
+            }
+        }
+
         void PlayClip()
         {
             var t = SelectedClip();
@@ -359,6 +424,10 @@ namespace ViralForge
             bool timeChanged = Math.Abs(c.Start - s) > 0.05 || Math.Abs(c.End - e) > 0.05;
             c.Start = s; c.End = e;
             c.StyleName = clipStyleDd.SelectedItem as string;
+            var typed = Regex.Replace(subsBox.Text ?? "", @"\s+", " ").Trim();
+            var orig = Regex.Replace(c.Text ?? "", @"\s+", " ").Trim();
+            if (timeChanged) c.EditedText = null;                       // нові межі — нові слова
+            else if (typed != orig && typed.Length > 0) c.EditedText = typed;
             running = true;
             UpdateNav();
             try

@@ -181,14 +181,68 @@ namespace ViralForge
             return Captions.ParseJson3(text);
         }
 
+        /// <summary>Якість відео (з ViralCut 1.6): 1080, 720 або 480.</summary>
+        public static int Quality = 1080;
+
+        // повтори при збоях і перезапуск, якщо сайт «пригальмовує» швидкість (з ViralCut: «залипання» нижче 45 КБ/с)
+        const string Robust = " --retries 10 --fragment-retries 10 --retry-sleep 3 --throttled-rate 100K";
+
+        static string Fmt(int q)
+        {
+            return "-f \"bv*[height<=" + q + "][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=" + q + "]+ba/b[height<=" + q + "]/b\"";
+        }
+
+        /// <summary>Лише звук (економний режим): для аналізу й розпізнавання мови не треба качати години відео.</summary>
+        public static async Task<string> DownloadAudioAsync(VideoInfo info, string workDir, Action<int> progress, CancellationToken ct)
+        {
+            var target = Path.Combine(workDir, "audio.m4a");
+            if (File.Exists(target) && new FileInfo(target).Length > 10000) return target;
+            foreach (var f in Directory.GetFiles(workDir, "audio.*")) { try { File.Delete(f); } catch { } }
+            var args = "-f \"ba[ext=m4a]/ba/b\" -x --audio-format m4a --no-playlist --no-warnings --newline --no-part" + Robust +
+                       " --ffmpeg-location " + Tools.Q(Tools.Dir) + " -o " + Tools.Q(Path.Combine(workDir, "audio.%(ext)s")) + " " + Tools.Q(info.Url);
+            var rx = new Regex(@"\[download\]\s+([\d\.]+)%");
+            var r = await Tools.RunAsync(Tools.YtDlp, args, workDir, line =>
+            {
+                var m = rx.Match(line);
+                double p;
+                if (m.Success && progress != null && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out p)) progress((int)p);
+            }, ct);
+            if (!File.Exists(target))
+            {
+                var any = Directory.GetFiles(workDir, "audio.*").FirstOrDefault(f => !f.EndsWith(".part") && !f.EndsWith(".ytdl"));
+                if (any != null) File.Move(any, target);
+            }
+            if (!File.Exists(target)) throw new Exception("Не вдалося завантажити звук: " + r.Tail(400));
+            return target;
+        }
+
+        /// <summary>Шматок відео з запасом (економний режим): yt-dlp качає лише потрібні секунди.</summary>
+        public static async Task<string> DownloadSectionAsync(VideoInfo info, string url, string workDir, double from, double to, CancellationToken ct)
+        {
+            var name = "part_" + ((int)from) + "_" + ((int)Math.Ceiling(to));
+            var target = Path.Combine(workDir, name + ".mp4");
+            if (File.Exists(target) && new FileInfo(target).Length > 10000) return target;
+            var args = Fmt(Quality) + " --download-sections \"*" + from.ToString("0.###", CultureInfo.InvariantCulture) + "-" + to.ToString("0.###", CultureInfo.InvariantCulture) + "\"" +
+                       " --force-keyframes-at-cuts --merge-output-format mp4 --no-playlist --no-warnings --newline --no-part" + Robust +
+                       " --ffmpeg-location " + Tools.Q(Tools.Dir) + " -o " + Tools.Q(Path.Combine(workDir, name + ".%(ext)s")) + " " + Tools.Q(url);
+            var r = await Tools.RunAsync(Tools.YtDlp, args, workDir, null, ct);
+            if (!File.Exists(target))
+            {
+                var any = Directory.GetFiles(workDir, name + ".*").FirstOrDefault(f => !f.EndsWith(".part") && !f.EndsWith(".ytdl"));
+                if (any != null) File.Move(any, target);
+            }
+            if (!File.Exists(target)) throw new Exception("Не вдалося завантажити шматок відео: " + r.Tail(400));
+            return target;
+        }
+
         public static async Task<string> DownloadVideoAsync(VideoInfo info, string workDir, Action<int> progress, CancellationToken ct)
         {
             var target = Path.Combine(workDir, "source.mp4");
             if (File.Exists(target) && new FileInfo(target).Length > 100000) return target;
             foreach (var f in Directory.GetFiles(workDir, "source.*")) { try { File.Delete(f); } catch { } }
 
-            var args = "-f \"bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b\"" +
-                       " --merge-output-format mp4 --no-playlist --no-warnings --newline --no-part" +
+            var args = Fmt(Quality) +
+                       " --merge-output-format mp4 --no-playlist --no-warnings --newline --no-part" + Robust +
                        " --ffmpeg-location " + Tools.Q(Tools.Dir) +
                        " -o " + Tools.Q(Path.Combine(workDir, "source.%(ext)s")) + " " + Tools.Q(info.Url);
             var rx = new Regex(@"\[download\]\s+([\d\.]+)%");
@@ -209,8 +263,18 @@ namespace ViralForge
             return target;
         }
 
-        /// <summary>Копіює локальне відео в робочу папку як source.mp4 (перепаковує без перекодування, якщо це не mp4).</summary>
+        /// <summary>
+        /// Своє відео (з ViralCut Shorts): файл будь-якого розміру, хоч 100 ГБ, читається на місці — без копії в кеш.
+        /// Перепаковуємо лише те, що FFmpeg не може прочитати напряму.
+        /// </summary>
         public static async Task<string> ImportLocalAsync(string path, string workDir, CancellationToken ct)
+        {
+            var probe = await Tools.RunAsync(Tools.FFprobe, "-v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 " + Tools.Q(path), workDir, null, ct);
+            if (probe.ExitCode == 0 && !string.IsNullOrWhiteSpace(probe.Output)) return path;
+            return await RemuxAsync(path, workDir, ct);
+        }
+
+        static async Task<string> RemuxAsync(string path, string workDir, CancellationToken ct)
         {
             var target = Path.Combine(workDir, "source.mp4");
             if (File.Exists(target) && new FileInfo(target).Length > 100000) return target;

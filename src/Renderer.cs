@@ -281,6 +281,8 @@ namespace ViralForge
             style = style.Placed(dualLayout && (recipe.SubPosition ?? "Низ") == "Низ" ? "Центр" : recipe.SubPosition, recipe.SubSize, o);
             var ass = SubtitleStyles.BuildAss(capWords, style, hook, finalDur, keywords, recipe.HookStyle, o);
             File.WriteAllText(Path.Combine(dir, assName), ass, new UTF8Encoding(false));
+            // SRT поруч із кліпом — для TikTok/Reels/YouTube, якщо хочеться субтитри окремим файлом
+            try { File.WriteAllText(Path.ChangeExtension(outPath, ".srt"), Captions.ToSrt(subWords), new UTF8Encoding(false)); } catch { }
 
             // композиція (з ViralCut2): друге відео знизу (Split 50/50) або в куті (картинка в картинці)
             bool second = (recipe.Layout == "dual" || recipe.Layout == "pip") && !string.IsNullOrEmpty(recipe.SecondVideo) && File.Exists(recipe.SecondVideo);

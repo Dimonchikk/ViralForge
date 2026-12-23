@@ -210,11 +210,30 @@ namespace ViralForge
             subPosDd.SelectedIndexChanged += (s, e) => { if (!loadingCreate) { recipe.SubPosition = subPosDd.SelectedItem as string; UpdateSummary(); } };
             subSizeDd = Dd("Розмір", SubSizes.Select(p => (object)p[0]).ToArray());
             subSizeDd.SelectedIndexChanged += (s, e) => { if (!loadingCreate) { recipe.SubSize = int.Parse(SubSizes[Math.Max(0, subSizeDd.SelectedIndex)][1]); UpdateSummary(); } };
-            fontDd = Dd(null, new object[] { Fonts.FromStyle }.Concat(Fonts.All.Select(f => (object)f.Label)).ToArray());
+            Fonts.LoadCustom();
+            fontDd = Dd(null, FontItems());
             fontDd.ItemImage = o => FontPreview(o as string);
             fontDd.SelectedIndexChanged += async (s, e) =>
             {
                 if (loadingCreate) return;
+                if (fontDd.SelectedItem as string == Fonts.AddCustom)
+                {
+                    string picked = null;
+                    using (var d = new OpenFileDialog { Title = "Свій шрифт для субтитрів", Filter = "Шрифти|*.ttf;*.otf" })
+                    {
+                        if (d.ShowDialog(this) == DialogResult.OK)
+                        {
+                            try { picked = Fonts.AddCustomFile(d.FileName).Label; Log("Додано шрифт: " + picked); }
+                            catch (Exception ex) { MessageBox.Show(ex.Message, "ViralForge"); }
+                        }
+                    }
+                    loadingCreate = true;
+                    fontDd.Items.Clear();
+                    fontDd.Items.AddRange(FontItems());
+                    fontDd.SelectedItem = picked ?? (Fonts.Find(recipe.FontName) != null ? recipe.FontName : Fonts.FromStyle);
+                    loadingCreate = false;
+                    if (picked == null) return;
+                }
                 recipe.FontName = fontDd.SelectedIndex <= 0 ? null : fontDd.SelectedItem as string;
                 UpdateSummary();
                 var f = Fonts.Find(recipe.FontName);
@@ -336,6 +355,11 @@ namespace ViralForge
 
         // превʼю шрифту в списку (якщо файл уже завантажено)
         readonly Dictionary<string, Image> fontPreviews = new Dictionary<string, Image>();
+        static object[] FontItems()
+        {
+            return new object[] { Fonts.FromStyle }.Concat(Fonts.All.Select(f => (object)f.Label)).Concat(new object[] { Fonts.AddCustom }).ToArray();
+        }
+
         Image FontPreview(string label)
         {
             var f = Fonts.Find(label);

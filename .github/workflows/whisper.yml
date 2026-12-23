@@ -39,9 +39,10 @@ jobs:
       - name: Build CPU
         shell: pwsh
         run: |
-          # GGML_NATIVE=OFF — щоб працювало на будь-якому процесорі з AVX2, а не лише на процесорі збирача
+          # GGML_NATIVE=OFF — щоб працювало на будь-якому процесорі з AVX2, а не лише на процесорі збирача;
+          # GGML_OPENMP=OFF — без vcomp140.dll, якої може не бути на комп’ютері користувача
           cmake -S whisper_src -B b_cpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF `
             -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF
           if ($LASTEXITCODE -ne 0) { throw "configure failed" }
           cmake --build b_cpu --target whisper-cli -j
@@ -59,15 +60,15 @@ jobs:
           optional_components: com.lunarg.vulkan.vma
           install_runtime: true
           cache: true
-          stripdown: true
 
       - name: Build Vulkan
         if: steps.vk.outcome == 'success'
         continue-on-error: true
         shell: pwsh
         run: |
+          Write-Host "VULKAN_SDK=$env:VULKAN_SDK"; Get-ChildItem "$env:VULKAN_SDK\Bin" -Filter glslc* | ForEach-Object { Write-Host $_.FullName }
           cmake -S whisper_src -B b_vk -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_VULKAN=ON `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF -DGGML_VULKAN=ON -DVulkan_GLSLC_EXECUTABLE="$env:VULKAN_SDK\Bin\glslc.exe" `
             -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF
           if ($LASTEXITCODE -ne 0) { throw "configure failed" }
           cmake --build b_vk --target whisper-cli -j
@@ -87,7 +88,7 @@ jobs:
           Write-Host ("Слів: {0}" -f $words.Count)
           Write-Host ($words -join '|')
           if ($words.Count -lt 10) { throw "too few words" }
-          Get-Item out/*.exe | ForEach-Object { Write-Host ("{0}: {1} КБ" -f $_.Name, [math]::Round($_.Length / 1KB)) }
+          Get-Item out/*.exe | ForEach-Object { Write-Host ("{0}: {1} КБ" -f $_.Name, [math]::Round($_.Length / 1KB)); & dumpbin /dependents $_.FullName | Select-String "\.dll" }
 
       - name: Publish to release whisper-bin
         shell: bash

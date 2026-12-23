@@ -54,8 +54,54 @@ namespace ViralForge
             new FontInfo("Marck Script", "MarckScript-Regular.ttf", "Marck Script", false),
         };
 
+        public const string AddCustom = "＋ Додати свій шрифт (TTF/OTF)…";
+        static bool customLoaded;
+
+        /// <summary>Свої шрифти (з ViralCut 1.6): лежать у fonts/custom, назва родини читається з файлу.</summary>
+        public static void LoadCustom()
+        {
+            if (customLoaded) return;
+            customLoaded = true;
+            try
+            {
+                var d = Path.Combine(Dir, "custom");
+                if (!Directory.Exists(d)) return;
+                foreach (var f in Directory.GetFiles(d, "*.*").Where(x => x.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase) || x.EndsWith(".otf", StringComparison.OrdinalIgnoreCase)))
+                    Register(f);
+            }
+            catch { }
+        }
+
+        static FontInfo Register(string path)
+        {
+            string fam;
+            using (var pfc = new System.Drawing.Text.PrivateFontCollection())
+            {
+                pfc.AddFontFile(path);
+                if (pfc.Families.Length == 0) throw new Exception("Це не шрифт або він пошкоджений.");
+                fam = pfc.Families[0].Name;
+            }
+            var label = "Мій: " + fam;
+            var existing = All.FirstOrDefault(x => x.Label == label);
+            if (existing != null) return existing;
+            var fi = new FontInfo(label, "custom/" + Path.GetFileName(path), fam, false);
+            All.Add(fi);
+            return fi;
+        }
+
+        /// <summary>Копіює файл шрифту до себе й додає його до списку.</summary>
+        public static FontInfo AddCustomFile(string file)
+        {
+            var d = Path.Combine(Dir, "custom");
+            Directory.CreateDirectory(d);
+            var dst = Path.Combine(d, Path.GetFileName(file));
+            System.IO.File.Copy(file, dst, true);
+            return Register(dst);
+        }
+
         public static FontInfo Find(string label)
         {
+            LoadCustom();
             if (string.IsNullOrEmpty(label) || label == FromStyle) return null;
             return All.FirstOrDefault(f => f.Label == label);
         }
@@ -71,6 +117,11 @@ namespace ViralForge
         public static async Task<string> EnsureAsync(FontInfo f, CancellationToken ct)
         {
             var path = LocalPath(f);
+            if (f.File.StartsWith("custom/"))
+            {
+                if (System.IO.File.Exists(path)) return path;
+                throw new Exception("Файл шрифту «" + f.Label + "» видалено.");
+            }
             if (System.IO.File.Exists(path) && new FileInfo(path).Length > 10000) return path;
             using (var resp = await Net.Client.GetAsync(BaseUrl + f.File, ct))
             {
